@@ -1,0 +1,17 @@
+[package]
+name = "andkit"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+slint = "1.16"
+rfd = { version = "0.15", default-features = false, features = ["gtk3"] }
+
+[build-dependencies]
+slint-build = "1.16"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true

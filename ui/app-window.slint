@@ -1,0 +1,408 @@
+import { Button, LineEdit, ScrollView, ComboBox, ProgressIndicator } from "std-widgets.slint";
+
+export component AppWindow inherits Window {
+    title: "AndKit";
+    preferred-width: 1000px;
+    preferred-height: 680px;
+    background: #f5f6f8;
+    default-font-family: "Noto Sans CJK SC";
+
+    in-out property <int> current-page: 0;
+    in-out property <string> status-text: "就绪";
+    in-out property <string> selected-device: "未选择设备";
+    in-out property <string> apk-path: "";
+    in-out property <string> install-log: "";
+    in-out property <string> shell-cmd: "";
+    in-out property <string> shell-out: "";
+    in-out property <bool> shell-interactive: false;
+
+    // 安装进度
+    in-out property <float> install-progress: 0.0;
+    in-out property <string> install-status: "";
+    in-out property <bool> install-in-progress: false;
+
+    in-out property <[string]> device-display-names: [];
+
+    in-out property <string> info-model: "";
+    in-out property <string> info-brand: "";
+    in-out property <string> info-android: "";
+    in-out property <string> info-sdk: "";
+    in-out property <string> info-resolution: "";
+    in-out property <string> info-density: "";
+    in-out property <bool> has-info: false;
+
+    callback select-page(int);
+    callback refresh-devices();
+    callback device-selected(string);
+    callback load-info();
+    callback browse-apk();
+    callback install-apk();
+    callback run-shell();
+    callback toggle-shell(bool);
+    callback open-terminal();
+
+    VerticalLayout {
+        // ===== 顶部固定设备选择栏 =====
+        Rectangle {
+            height: 56px;
+            background: white;
+            HorizontalLayout {
+                padding-left: 24px;
+                padding-right: 24px;
+                spacing: 12px;
+                cross-axis-alignment: center;
+
+                Text {
+                    text: "当前设备：";
+                    font-size: 14px;
+                    color: #5f6368;
+                }
+
+                ComboBox {
+                    width: 360px;
+                    model: device-display-names;
+                    current-value: selected-device;
+                    selected(value) => {
+                        root.device-selected(value);
+                    }
+                }
+            }
+            Rectangle {
+                y: parent.height - 1px;
+                width: parent.width;
+                height: 1px;
+                background: #e8eaed;
+            }
+        }
+
+        HorizontalLayout {
+            // ===== 侧边栏 =====
+            Rectangle {
+                width: 230px;
+                background: white;
+
+                Rectangle {
+                    x: parent.width - 1px;
+                    width: 1px;
+                    height: parent.height;
+                    background: #e8eaed;
+                }
+
+                VerticalLayout {
+                    padding: 16px;
+                    spacing: 4px;
+
+                    Rectangle {
+                        height: 56px;
+                        Text {
+                            text: "AndKit";
+                            font-size: 20px;
+                            font-weight: 700;
+                            color: #1a1c1e;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    Rectangle {
+                        height: 42px;
+                        border-radius: 8px;
+                        background: ta0.has-hover
+                            ? (current-page == 0 ? #d2e3fc : #f1f3f4)
+                            : (current-page == 0 ? #e8f0fe : transparent);
+                        Text {
+                            text: "设备信息";
+                            color: current-page == 0 ? #1967d2 : #3c4043;
+                            font-size: 14px;
+                            font-weight: current-page == 0 ? 600 : 400;
+                            vertical-alignment: center;
+                            x: 14px;
+                        }
+                        ta0 := TouchArea {
+                            clicked => { root.select-page(0); }
+                        }
+                    }
+
+                    Rectangle {
+                        height: 42px;
+                        border-radius: 8px;
+                        background: ta1.has-hover
+                            ? (current-page == 1 ? #d2e3fc : #f1f3f4)
+                            : (current-page == 1 ? #e8f0fe : transparent);
+                        Text {
+                            text: "安装 APK";
+                            color: current-page == 1 ? #1967d2 : #3c4043;
+                            font-size: 14px;
+                            vertical-alignment: center;
+                            x: 14px;
+                        }
+                        ta1 := TouchArea {
+                            clicked => { root.select-page(1); }
+                        }
+                    }
+
+                    Rectangle {
+                        height: 42px;
+                        border-radius: 8px;
+                        background: ta2.has-hover
+                            ? (current-page == 2 ? #d2e3fc : #f1f3f4)
+                            : (current-page == 2 ? #e8f0fe : transparent);
+                        Text {
+                            text: "Shell";
+                            color: current-page == 2 ? #1967d2 : #3c4043;
+                            font-size: 14px;
+                            vertical-alignment: center;
+                            x: 14px;
+                        }
+                        ta2 := TouchArea {
+                            clicked => { root.select-page(2); }
+                        }
+                    }
+
+                    Rectangle {
+                        height: 42px;
+                        border-radius: 8px;
+                        background: ta3.has-hover
+                            ? (current-page == 3 ? #d2e3fc : #f1f3f4)
+                            : (current-page == 3 ? #e8f0fe : transparent);
+                        Text {
+                            text: "ADB 终端";
+                            color: current-page == 3 ? #1967d2 : #3c4043;
+                            font-size: 14px;
+                            vertical-alignment: center;
+                            x: 14px;
+                        }
+                        ta3 := TouchArea {
+                            clicked => { root.select-page(3); }
+                        }
+                    }
+
+                    Rectangle { vertical-stretch: 1; }
+
+                    Button {
+                        height: 36px;
+                        text: "刷新设备";
+                        clicked => { root.refresh-devices(); }
+                    }
+                }
+            }
+
+            // ===== 主内容区 =====
+            VerticalLayout {
+                padding-top: 32px;
+                padding-bottom: 32px;
+                padding-left: 40px;
+                padding-right: 40px;
+                spacing: 20px;
+
+                Text {
+                    text: current-page == 0 ? "设备信息" :
+                          current-page == 1 ? "安装 APK" :
+                          current-page == 2 ? "Shell" : "ADB 终端";
+                    font-size: 24px;
+                    font-weight: 700;
+                    color: #1a1c1e;
+                }
+
+                // ===== 页面 0：设备信息 =====
+                if current-page == 0 : VerticalLayout {
+                    spacing: 16px;
+
+                    if has-info : Rectangle {
+                        background: white;
+                        border-radius: 12px;
+                        border-width: 1px;
+                        border-color: #e8eaed;
+                        VerticalLayout {
+                            padding: 20px;
+                            spacing: 10px;
+                            Text { text: "型号：" + info-model; font-size: 14px; color: #3c4043; }
+                            Text { text: "品牌：" + info-brand; font-size: 14px; color: #3c4043; }
+                            Text { text: "Android：" + info-android; font-size: 14px; color: #3c4043; }
+                            Text { text: "SDK：" + info-sdk; font-size: 14px; color: #3c4043; }
+                            Text { text: "分辨率：" + info-resolution; font-size: 14px; color: #3c4043; }
+                            Text { text: "密度：" + info-density; font-size: 14px; color: #3c4043; }
+                        }
+                    }
+
+                    Button {
+                        text: "读取信息";
+                        width: 120px;
+                        enabled: selected-device != "未选择设备";
+                        clicked => { root.load-info(); }
+                    }
+                }
+
+                // ===== 页面 1：安装 APK =====
+                if current-page == 1 : VerticalLayout {
+                    spacing: 16px;
+                    Rectangle {
+                        background: white;
+                        border-radius: 12px;
+                        border-width: 1px;
+                        border-color: #e8eaed;
+                        VerticalLayout {
+                            padding: 20px;
+                            spacing: 14px;
+                            HorizontalLayout {
+                                spacing: 10px;
+                                LineEdit {
+                                    text <=> root.apk-path;
+                                    placeholder-text: "APK 文件路径";
+                                    horizontal-stretch: 1;
+                                }
+                                Button {
+                                    text: "浏览";
+                                    width: 80px;
+                                    clicked => { root.browse-apk(); }
+                                }
+                            }
+                            Button {
+                                text: "安装到设备";
+                                width: 140px;
+                                enabled: selected-device != "未选择设备"
+                                    && apk-path != ""
+                                    && !install-in-progress;
+                                clicked => { root.install-apk(); }
+                            }
+
+                            // 安装进度区域
+                            if install-in-progress : VerticalLayout {
+                                spacing: 8px;
+                                Text {
+                                    text: install-status;
+                                    font-size: 13px;
+                                    color: #5f6368;
+                                }
+                                if install-status == "正在发送安装包" : ProgressIndicator {
+                                    progress: install-progress / 100.0;
+                                }
+                            }
+                        }
+                    }
+                    if install-log != "" : Rectangle {
+                        background: #1e1e1e;
+                        border-radius: 10px;
+                        ScrollView {
+                            VerticalLayout {
+                                padding: 16px;
+                                Text {
+                                    text: install-log;
+                                    color: #d4d4d4;
+                                    font-size: 13px;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // ===== 页面 2：Shell =====
+                if current-page == 2 : VerticalLayout {
+                    spacing: 16px;
+                    Rectangle {
+                        background: white;
+                        border-radius: 12px;
+                        border-width: 1px;
+                        border-color: #e8eaed;
+                        VerticalLayout {
+                            padding: 20px;
+                            spacing: 14px;
+                            HorizontalLayout {
+                                spacing: 8px;
+                                Button {
+                                    text: "单条命令";
+                                    width: 100px;
+                                    clicked => { root.toggle-shell(false); }
+                                }
+                                Button {
+                                    text: "交互式";
+                                    width: 80px;
+                                    clicked => { root.toggle-shell(true); }
+                                }
+                                Button {
+                                    text: "系统终端";
+                                    width: 100px;
+                                    clicked => { root.open-terminal(); }
+                                }
+                            }
+                            if !shell-interactive : VerticalLayout {
+                                spacing: 12px;
+                                HorizontalLayout {
+                                    spacing: 10px;
+                                    LineEdit {
+                                        text <=> root.shell-cmd;
+                                        placeholder-text: "输入 adb shell 命令";
+                                        horizontal-stretch: 1;
+                                    }
+                                    Button {
+                                        text: "执行";
+                                        width: 80px;
+                                        enabled: selected-device != "未选择设备" && shell-cmd != "";
+                                        clicked => { root.run-shell(); }
+                                    }
+                                }
+                                if shell-out != "" : Rectangle {
+                                    background: #1e1e1e;
+                                    border-radius: 10px;
+                                    ScrollView {
+                                        VerticalLayout {
+                                            padding: 16px;
+                                            Text {
+                                                text: shell-out;
+                                                color: #d4d4d4;
+                                                font-size: 13px;
+                                                wrap: word-wrap;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // ===== 页面 3：ADB 终端 =====
+                if current-page == 3 : Rectangle {
+                    background: white;
+                    border-radius: 12px;
+                    border-width: 1px;
+                    border-color: #e8eaed;
+                    VerticalLayout {
+                        padding: 20px;
+                        spacing: 14px;
+                        Text { text: "在新终端窗口中打开 adb 环境。"; color: #5f6368; font-size: 14px; }
+                        Button {
+                            text: "打开 ADB 终端";
+                            width: 160px;
+                            enabled: selected-device != "未选择设备";
+                            clicked => { root.open-terminal(); }
+                        }
+                    }
+                }
+
+                Rectangle { vertical-stretch: 1; }
+            }
+        }
+    }
+
+    // ===== 底部状态栏 =====
+    Rectangle {
+        y: parent.height - 32px;
+        width: 100%;
+        height: 32px;
+        background: white;
+        Rectangle {
+            y: 0;
+            width: parent.width;
+            height: 1px;
+            background: #e8eaed;
+        }
+        Text {
+            text: status-text;
+            color: #80868b;
+            font-size: 12px;
+            x: 16px;
+            vertical-alignment: center;
+        }
+    }
+}
