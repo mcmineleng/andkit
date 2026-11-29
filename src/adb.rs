@@ -1,8 +1,4 @@
 //! adb 相关逻辑（从原 adb_core 精简搬入，单 crate 自包含，无 FFI）。
-//!
-//! - 列设备 / 取属性 / 安装 APK：直连 adb server(127.0.0.1:5037) 的极简协议实现。
-//! - shell / 打开终端：不自己实现 PTY，直接让系统终端窗口去跑 `adb [-s serial] shell`，
-//!   回显 / raw 模式 / 嵌套 ssh 全交给原生 adb（与原 adb_core::terminal 一致）。
 
 use std::io::{Read, Write};
 use std::net::TcpStream;
@@ -77,18 +73,14 @@ fn read_len_prefixed<S: Read>(s: &mut S) -> Result<String, AdbError> {
     Ok(String::from_utf8_lossy(&body).into_owned())
 }
 
-/// adb server 是否在监听。
 pub fn is_server_up(host: &str, port: u16) -> bool {
-    match TcpStream::connect_timeout(
+    TcpStream::connect_timeout(
         &format!("{host}:{port}").parse().unwrap(),
         Duration::from_millis(300),
-    ) {
-        Ok(_) => true,
-        Err(_) => false,
-    }
+    )
+    .is_ok()
 }
 
-/// 设备列表。返回 Vec<(serial, state)>。
 pub fn host_devices(host: &str, port: u16) -> Result<Vec<(String, String)>, AdbError> {
     let mut s = connect(host, port)?;
     send_req(&mut s, "host:devices")?;
@@ -108,22 +100,19 @@ pub fn host_devices(host: &str, port: u16) -> Result<Vec<(String, String)>, AdbE
     Ok(out)
 }
 
-/// 在指定设备上执行一条 shell 命令，返回 stdout 文本。
 pub fn shell_run(serial: &str, cmd: &str) -> Result<String, AdbError> {
     shell_cmd(serial, cmd, DEFAULT_HOST, DEFAULT_PORT)
 }
 
 fn shell_cmd(serial: &str, cmd: &str, host: &str, port: u16) -> Result<String, AdbError> {
     let mut s = connect(host, port)?;
-    let req = format!("host:transport:{serial}");
-    send_req(&mut s, &req)?;
+    send_req(&mut s, &format!("host:transport:{serial}"))?;
     expect_okay(&mut s)?;
     send_req(&mut s, &format!("shell:{cmd}"))?;
     expect_okay(&mut s)?;
     Ok(read_to_end_lossy(&mut s))
 }
 
-/// shell 通道没有长度头，一直读到对端关闭。
 fn read_to_end_lossy<S: Read>(s: &mut S) -> String {
     let mut buf = Vec::new();
     let mut chunk = [0u8; 4096];
@@ -137,7 +126,6 @@ fn read_to_end_lossy<S: Read>(s: &mut S) -> String {
     String::from_utf8_lossy(&buf).into_owned()
 }
 
-/// 取设备属性值（getprop），取不到返回空串。
 fn getprop(serial: &str, key: &str) -> String {
     match shell_cmd(serial, &format!("getprop {key}"), DEFAULT_HOST, DEFAULT_PORT) {
         Ok(v) => v.trim().to_string(),
@@ -145,7 +133,6 @@ fn getprop(serial: &str, key: &str) -> String {
     }
 }
 
-/// 设备详细信息。
 #[derive(Debug, Default, Clone)]
 pub struct DeviceInfo {
     pub model: String,
@@ -160,7 +147,6 @@ pub struct DeviceInfo {
     pub hostname: String,
 }
 
-/// 汇总一台设备的各项属性。
 pub fn device_info(serial: &str) -> DeviceInfo {
     let w = getprop(serial, "ro.sf.width");
     let h = getprop(serial, "ro.sf.height");
@@ -183,7 +169,7 @@ pub fn device_info(serial: &str) -> DeviceInfo {
     }
 }
 
-// ========== sync push 协议（5037） ==========
+// ========== sync push ==========
 
 fn write_sync_header<W: Write>(w: &mut W, id: &[u8; 4], len: u32) -> Result<(), AdbError> {
     w.write_all(id).map_err(|e| AdbError::Io(e.to_string()))?;
@@ -191,8 +177,6 @@ fn write_sync_header<W: Write>(w: &mut W, id: &[u8; 4], len: u32) -> Result<(), 
     Ok(())
 }
 
-/// 通过 5037 sync 协议推送文件到设备。
-/// progress 回调参数：(已发送字节, 总字节)
 pub fn push_file(
     serial: &str,
     local_path: &str,
@@ -203,21 +187,15 @@ pub fn push_file(
     let total = data.len() as u64;
 
     let mut s = connect(DEFAULT_HOST, DEFAULT_PORT)?;
-
-    // 1. 切到设备
     send_req(&mut s, &format!("host:transport:{serial}"))?;
     expect_okay(&mut s)?;
-
-    // 2. 进入 sync 模式
     send_req(&mut s, "sync:")?;
     expect_okay(&mut s)?;
 
-    // 3. SEND 请求：远端路径 + 权限（33206 = rw-rw-rw-）
     let send_payload = format!("{remote_path},33206");
     write_sync_header(&mut s, b"SEND", send_payload.len() as u32)?;
     s.write_all(send_payload.as_bytes()).map_err(|e| AdbError::Io(e.to_string()))?;
 
-    // 4. 分块发送 DATA，每块不超过 64KB
     const CHUNK: usize = 64 * 1024;
     let mut sent: u64 = 0;
     for chunk in data.chunks(CHUNK) {
@@ -227,10 +205,8 @@ pub fn push_file(
         progress(sent, total);
     }
 
-    // 5. DONE（mtime 传 0 即可）
     write_sync_header(&mut s, b"DONE", 0)?;
 
-    // 6. 读 OKAY 确认
     let mut resp = [0u8; 4];
     s.read_exact(&mut resp).map_err(|e| AdbError::Io(e.to_string()))?;
     if &resp != b"OKAY" {
@@ -239,14 +215,11 @@ pub fn push_file(
             String::from_utf8_lossy(&resp)
         )));
     }
-
     Ok(())
 }
 
-// ========== install_apk（走 5037，带进度） ==========
+// ========== 安装 ==========
 
-/// 安装 APK：先通过 5037 sync 推送，再通过 shell 通道执行 pm install。
-/// progress 回调参数：(状态文本, 可选百分比 0-100)
 pub fn install_apk(
     serial: &str,
     apk_path: &str,
@@ -254,7 +227,6 @@ pub fn install_apk(
 ) -> Result<String, String> {
     let remote_path = "/data/local/tmp/andkit_install.apk";
 
-    // 阶段 1：推送（有进度）
     progress("正在发送安装包", Some(0.0));
     push_file(serial, apk_path, remote_path, |sent, total| {
         let pct = if total > 0 { sent as f64 / total as f64 * 100.0 } else { 0.0 };
@@ -262,7 +234,6 @@ pub fn install_apk(
     })
     .map_err(|e| format!("推送失败: {e}"))?;
 
-    // 阶段 2：安装（无进度，只显示状态）
     progress("正在安装中…", None);
     let result = shell_cmd(
         serial,
@@ -272,10 +243,8 @@ pub fn install_apk(
     )
     .map_err(|e| format!("安装命令失败: {e}"))?;
 
-    // 清理临时文件
     let _ = shell_cmd(serial, &format!("rm -f {remote_path}"), DEFAULT_HOST, DEFAULT_PORT);
 
-    // 解析结果并汉化
     let trimmed = result.trim();
     if trimmed.contains("Success") {
         Ok("安装成功".to_string())
@@ -303,12 +272,50 @@ fn translate_install_error(code: &str) -> &'static str {
     }
 }
 
-// ========== 终端相关（保持原样，不经过 5037） ==========
+// ========== 无线配对 / 连接 / 断开 ==========
 
-/// 定位 adb 可执行文件：
-///   1. 优先当前 exe 同目录下的 `adb`（绿色部署，即 tools/ 里的 adb）；
-///   2. 否则从 PATH 搜 `adb`；
-///   3. 都没有则原样返回 `"adb"`（由终端报“找不到命令”，与手敲一致）。
+/// 配对无线调试设备。直接传配对码，避免交互模式。
+pub fn pair_device(addr: &str, code: &str) -> Result<String, String> {
+    let adb = adb_path();
+    let output = Command::new(&adb)
+        .args(["pair", addr, code])
+        .output()
+        .map_err(|e| format!("启动 adb pair 失败: {e}"))?;
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let combined = format!("{stdout}{stderr}");
+
+    if output.status.success() && combined.contains("Successfully paired") {
+        Ok(combined)
+    } else {
+        Err(combined)
+    }
+}
+
+/// 通过 5037 协议连接无线设备。addr 格式为 "ip:port"。
+pub fn host_connect(addr: &str) -> Result<String, AdbError> {
+    let mut s = connect(DEFAULT_HOST, DEFAULT_PORT)?;
+    send_req(&mut s, &format!("host:connect:{addr}"))?;
+    expect_okay(&mut s)?;
+    read_len_prefixed(&mut s)
+}
+
+/// 通过 5037 协议断开无线设备。
+pub fn host_disconnect(addr: &str) -> Result<String, AdbError> {
+    let mut s = connect(DEFAULT_HOST, DEFAULT_PORT)?;
+    send_req(&mut s, &format!("host:disconnect:{addr}"))?;
+    expect_okay(&mut s)?;
+    read_len_prefixed(&mut s)
+}
+
+/// 判断 serial 是否像无线设备（ip:port 格式）。
+pub fn is_wireless_serial(serial: &str) -> bool {
+    serial.contains(':') && !serial.starts_with("emulator-")
+}
+
+// ========== adb 路径 / 终端 ==========
+
 pub fn adb_path() -> String {
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
@@ -327,7 +334,6 @@ pub fn adb_path() -> String {
     "adb".to_string()
 }
 
-/// 当前 adb 是否来自系统 PATH（而非项目自带 tools/）。
 pub fn adb_is_from_system() -> bool {
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
@@ -343,7 +349,6 @@ pub fn adb_is_from_system() -> bool {
     which("adb").is_some()
 }
 
-/// 自带 adb 所在目录（exe 同目录下有 adb 才算，即 tools/ 绿色部署）。
 fn bundled_adb_dir() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     let dir = exe.parent()?.to_path_buf();
@@ -358,13 +363,11 @@ fn bundled_adb_dir() -> Option<PathBuf> {
     }
 }
 
-/// 打开 ADB 终端（第 4 页用）。
 pub fn open_adb_terminal() -> Result<(), String> {
     let adb_dir = bundled_adb_dir();
     open_terminal_interactive(adb_dir.as_deref())
 }
 
-/// 打开交互式 `adb shell`（第 3 页 Shell 用）。
 pub fn open_shell_terminal(serial: &str) -> Result<(), String> {
     let adb_dir = bundled_adb_dir();
     let shell_cmd = format!("adb -s {serial} shell");
@@ -390,7 +393,7 @@ fn open_terminal_run(
             return Ok(());
         }
     }
-    Err("未找到可用终端（xdg-terminal-exec / gnome-terminal / konsole / xfce4-terminal / xterm 均不可用）".into())
+    Err("未找到可用终端".into())
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
@@ -482,7 +485,7 @@ fn open_terminal_interactive(path_prepend: Option<&std::path::Path>) -> Result<(
                 return Ok(());
             }
         }
-        Err("未找到可用终端（xdg-terminal-exec / gnome-terminal / konsole / xfce4-terminal / xterm 均不可用）".into())
+        Err("未找到可用终端".into())
     }
 }
 
@@ -526,7 +529,7 @@ fn which(name: &str) -> Option<PathBuf> {
     None
 }
 
-// ========== 内嵌交互式 shell 会话（保留，未被 UI 使用） ==========
+// ========== 内嵌交互式 shell 会话（保留） ==========
 
 type SharedBuf = Arc<Mutex<Vec<u8>>>;
 
@@ -564,10 +567,7 @@ impl ShellSession {
             .spawn()
             .map_err(|e| format!("启动 adb shell 失败: {e}"))?;
 
-        let stdin = child
-            .stdin
-            .take()
-            .ok_or_else(|| "无法获取 shell stdin".to_string())?;
+        let stdin = child.stdin.take().ok_or("无法获取 shell stdin".to_string())?;
         let stdout = child.stdout.take();
         let stderr = child.stderr.take();
 

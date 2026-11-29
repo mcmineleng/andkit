@@ -10,13 +10,13 @@ export component AppWindow inherits Window {
     in-out property <int> current-page: 0;
     in-out property <string> status-text: "就绪";
     in-out property <string> selected-device: "未选择设备";
+    in-out property <bool> selected-is-wireless: false;
     in-out property <string> apk-path: "";
     in-out property <string> install-log: "";
     in-out property <string> shell-cmd: "";
     in-out property <string> shell-out: "";
     in-out property <bool> shell-interactive: false;
 
-    // 安装进度
     in-out property <float> install-progress: 0.0;
     in-out property <string> install-status: "";
     in-out property <bool> install-in-progress: false;
@@ -31,6 +31,17 @@ export component AppWindow inherits Window {
     in-out property <string> info-density: "";
     in-out property <bool> has-info: false;
 
+    // 配对弹窗
+    in-out property <bool> pair-popup-open: false;
+    in-out property <string> pair-addr: "";
+    in-out property <string> pair-code: "";
+    in-out property <string> pair-error: "";
+
+    // 添加设备弹窗
+    in-out property <bool> connect-popup-open: false;
+    in-out property <string> connect-addr: "";
+    in-out property <string> connect-error: "";
+
     callback select-page(int);
     callback refresh-devices();
     callback device-selected(string);
@@ -40,9 +51,12 @@ export component AppWindow inherits Window {
     callback run-shell();
     callback toggle-shell(bool);
     callback open-terminal();
+    callback pair-requested(string, string);
+    callback connect-requested(string);
+    callback disconnect-requested(string);
 
     VerticalLayout {
-        // ===== 顶部固定设备选择栏 =====
+        // ===== 顶栏 =====
         Rectangle {
             height: 56px;
             background: white;
@@ -52,19 +66,31 @@ export component AppWindow inherits Window {
                 spacing: 12px;
                 cross-axis-alignment: center;
 
-                Text {
-                    text: "当前设备：";
-                    font-size: 14px;
-                    color: #5f6368;
-                }
+                Text { text: "当前设备："; font-size: 14px; color: #5f6368; }
 
                 ComboBox {
-                    width: 360px;
+                    width: 300px;
                     model: device-display-names;
                     current-value: selected-device;
-                    selected(value) => {
-                        root.device-selected(value);
-                    }
+                    selected(value) => { root.device-selected(value); }
+                }
+
+                Button {
+                    text: "配对";
+                    width: 80px;
+                    clicked => { root.pair-popup-open = true; root.pair-error = ""; }
+                }
+
+                Button {
+                    text: "添加设备";
+                    width: 100px;
+                    clicked => { root.connect-popup-open = true; root.connect-error = ""; }
+                }
+
+                if selected-is-wireless : Button {
+                    text: "断开";
+                    width: 70px;
+                    clicked => { root.disconnect-requested(selected-device); }
                 }
             }
             Rectangle {
@@ -203,10 +229,8 @@ export component AppWindow inherits Window {
                     color: #1a1c1e;
                 }
 
-                // ===== 页面 0：设备信息 =====
                 if current-page == 0 : VerticalLayout {
                     spacing: 16px;
-
                     if has-info : Rectangle {
                         background: white;
                         border-radius: 12px;
@@ -223,7 +247,6 @@ export component AppWindow inherits Window {
                             Text { text: "密度：" + info-density; font-size: 14px; color: #3c4043; }
                         }
                     }
-
                     Button {
                         text: "读取信息";
                         width: 120px;
@@ -232,7 +255,6 @@ export component AppWindow inherits Window {
                     }
                 }
 
-                // ===== 页面 1：安装 APK =====
                 if current-page == 1 : VerticalLayout {
                     spacing: 16px;
                     Rectangle {
@@ -264,15 +286,9 @@ export component AppWindow inherits Window {
                                     && !install-in-progress;
                                 clicked => { root.install-apk(); }
                             }
-
-                            // 安装进度区域
                             if install-in-progress : VerticalLayout {
                                 spacing: 8px;
-                                Text {
-                                    text: install-status;
-                                    font-size: 13px;
-                                    color: #5f6368;
-                                }
+                                Text { text: install-status; font-size: 13px; color: #5f6368; }
                                 if install-status == "正在发送安装包" : ProgressIndicator {
                                     progress: install-progress / 100.0;
                                 }
@@ -296,7 +312,6 @@ export component AppWindow inherits Window {
                     }
                 }
 
-                // ===== 页面 2：Shell =====
                 if current-page == 2 : VerticalLayout {
                     spacing: 16px;
                     Rectangle {
@@ -361,7 +376,6 @@ export component AppWindow inherits Window {
                     }
                 }
 
-                // ===== 页面 3：ADB 终端 =====
                 if current-page == 3 : Rectangle {
                     background: white;
                     border-radius: 12px;
@@ -403,6 +417,105 @@ export component AppWindow inherits Window {
             font-size: 12px;
             x: 16px;
             vertical-alignment: center;
+        }
+    }
+
+    // ===== 配对弹窗 =====
+    pair-popup := PopupWindow {
+        close-policy: no-auto-close;
+        width: 360px;
+        height: 220px;
+
+        Rectangle {
+            background: white;
+            border-radius: 12px;
+            border-width: 1px;
+            border-color: #e8eaed;
+
+            VerticalLayout {
+                padding: 20px;
+                spacing: 12px;
+
+                Text { text: "配对无线调试设备"; font-size: 16px; font-weight: 600; }
+
+                LineEdit {
+                    placeholder-text: "IP:配对端口（如 192.168.1.5:37123）";
+                    text <=> root.pair-addr;
+                }
+
+                LineEdit {
+                    placeholder-text: "6 位配对码";
+                    text <=> root.pair-code;
+                }
+
+                if pair-error != "" : Text {
+                    text: pair-error;
+                    color: #d93025;
+                    font-size: 12px;
+                }
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: end;
+                    Button {
+                        text: "取消";
+                        width: 70px;
+                        clicked => { root.pair-popup-open = false; }
+                    }
+                    Button {
+                        text: "配对";
+                        width: 70px;
+                        clicked => { root.pair-requested(root.pair-addr, root.pair-code); }
+                    }
+                }
+            }
+        }
+    }
+
+    // ===== 添加设备弹窗 =====
+    connect-popup := PopupWindow {
+        close-policy: no-auto-close;
+        width: 360px;
+        height: 190px;
+
+        Rectangle {
+            background: white;
+            border-radius: 12px;
+            border-width: 1px;
+            border-color: #e8eaed;
+
+            VerticalLayout {
+                padding: 20px;
+                spacing: 12px;
+
+                Text { text: "添加无线设备"; font-size: 16px; font-weight: 600; }
+
+                LineEdit {
+                    placeholder-text: "IP:连接端口（如 192.168.1.5:43123）";
+                    text <=> root.connect-addr;
+                }
+
+                if connect-error != "" : Text {
+                    text: connect-error;
+                    color: #d93025;
+                    font-size: 12px;
+                }
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: end;
+                    Button {
+                        text: "取消";
+                        width: 70px;
+                        clicked => { root.connect-popup-open = false; }
+                    }
+                    Button {
+                        text: "连接";
+                        width: 70px;
+                        clicked => { root.connect-requested(root.connect-addr); }
+                    }
+                }
+            }
         }
     }
 }

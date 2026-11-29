@@ -6,14 +6,12 @@ fn main() -> Result<(), slint::PlatformError> {
     let ui = AppWindow::new()?;
     let mut app_state = AppState::default();
     app_state.refresh_devices();
-
     sync_devices(&ui, &app_state);
 
     // 导航
     let ui_weak = ui.as_weak();
     ui.on_select_page(move |page| {
-        let ui = ui_weak.unwrap();
-        ui.set_current_page(page);
+        ui_weak.unwrap().set_current_page(page);
     });
 
     // 刷新设备
@@ -30,12 +28,14 @@ fn main() -> Result<(), slint::PlatformError> {
     let ui_weak = ui.as_weak();
     ui.on_device_selected(move |display_text| {
         let ui = ui_weak.unwrap();
+        let sn = extract_sn(&display_text);
         ui.set_selected_device(display_text.clone());
+        ui.set_selected_is_wireless(adb::is_wireless_serial(&sn));
         ui.set_has_info(false);
         ui.set_status_text(format!("已选择设备: {}", display_text).into());
     });
 
-    // 读取设备信息
+    // 读取信息
     let ui_weak = ui.as_weak();
     ui.on_load_info(move || {
         let ui = ui_weak.unwrap();
@@ -63,17 +63,14 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
 
-    // 安装 APK：后台线程 + 进度回调
+    // 安装 APK（后台线程 + 进度）
     let ui_weak = ui.as_weak();
     ui.on_install_apk(move || {
         let ui = match ui_weak.upgrade() { Some(u) => u, None => return };
         let display = ui.get_selected_device().to_string();
         let sn = extract_sn(&display);
         let apk = ui.get_apk_path().to_string();
-
-        if sn.is_empty() || apk.is_empty() {
-            return;
-        }
+        if sn.is_empty() || apk.is_empty() { return; }
 
         ui.set_install_in_progress(true);
         ui.set_install_progress(0.0);
@@ -85,16 +82,12 @@ fn main() -> Result<(), slint::PlatformError> {
             let result = adb::install_apk(&sn, &apk, |status, pct| {
                 let ui3 = ui_weak2.clone();
                 let status_owned = status.to_string();
-                let pct_owned = pct;
                 slint::invoke_from_event_loop(move || {
                     if let Some(u) = ui3.upgrade() {
                         u.set_install_status(status_owned.into());
-                        if let Some(p) = pct_owned {
-                            u.set_install_progress(p as f32);
-                        }
+                        if let Some(p) = pct { u.set_install_progress(p as f32); }
                     }
-                })
-                .ok();
+                }).ok();
             });
 
             let ui4 = ui_weak2.clone();
@@ -115,19 +108,17 @@ fn main() -> Result<(), slint::PlatformError> {
                         }
                     }
                 }
-            })
-            .ok();
+            }).ok();
         });
     });
 
     // Shell 切换
     let ui_weak = ui.as_weak();
     ui.on_toggle_shell(move |interactive| {
-        let ui = ui_weak.unwrap();
-        ui.set_shell_interactive(interactive);
+        ui_weak.unwrap().set_shell_interactive(interactive);
     });
 
-    // 执行 Shell（单条命令，走 5037）
+    // 执行 Shell（单条命令）
     let ui_weak = ui.as_weak();
     ui.on_run_shell(move || {
         let ui = ui_weak.unwrap();
@@ -141,15 +132,13 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
 
-    // 打开终端（交互式 shell 或 adb 终端）
+    // 打开终端
     let ui_weak = ui.as_weak();
     ui.on_open_terminal(move || {
         let ui = ui_weak.unwrap();
         let display = ui.get_selected_device().to_string();
         let sn = extract_sn(&display);
-        if sn.is_empty() {
-            return;
-        }
+        if sn.is_empty() { return; }
         if ui.get_shell_interactive() {
             match adb::open_shell_terminal(&sn) {
                 Ok(()) => ui.set_status_text("已在系统终端打开 adb shell".into()),
@@ -161,6 +150,100 @@ fn main() -> Result<(), slint::PlatformError> {
                 Err(e) => ui.set_status_text(format!("打开终端失败: {e}").into()),
             }
         }
+    });
+
+    // 配对
+    let ui_weak = ui.as_weak();
+    ui.on_pair_requested(move |addr, code| {
+        let ui = ui_weak.unwrap();
+        let addr = addr.to_string();
+        let code = code.to_string();
+
+        if addr.trim().is_empty() || code.trim().is_empty() {
+            ui.set_pair_error("请填写 IP:端口 和 配对码".into());
+            return;
+        }
+        if !addr.contains(':') {
+            ui.set_pair_error("格式应为 IP:端口".into());
+            return;
+        }
+        ui.set_pair_error("".into());
+
+        let ui_weak2 = ui.as_weak();
+        std::thread::spawn(move || {
+            let result = adb::pair_device(&addr, &code);
+            let ui3 = ui_weak2.clone();
+            slint::invoke_from_event_loop(move || {
+                if let Some(u) = ui3.upgrade() {
+                    match result {
+                        Ok(_) => {
+                            u.set_pair_popup_open(false);
+                            u.set_status_text("配对成功，请点击添加设备输入连接端口".into());
+                        }
+                        Err(e) => u.set_pair_error(format!("配对失败: {e}").into()),
+                    }
+                }
+            }).ok();
+        });
+    });
+
+    // 添加设备（连接）
+    let ui_weak = ui.as_weak();
+    ui.on_connect_requested(move |addr| {
+        let ui = ui_weak.unwrap();
+        let addr = addr.to_string();
+
+        if addr.trim().is_empty() || !addr.contains(':') {
+            ui.set_connect_error("请填写 IP:连接端口".into());
+            return;
+        }
+        ui.set_connect_error("".into());
+
+        let ui_weak2 = ui.as_weak();
+        std::thread::spawn(move || {
+            let result = adb::host_connect(&addr);
+            let ui3 = ui_weak2.clone();
+            slint::invoke_from_event_loop(move || {
+                if let Some(u) = ui3.upgrade() {
+                    match result {
+                        Ok(msg) => {
+                            u.set_connect_popup_open(false);
+                            u.set_status_text(format!("已连接: {msg}").into());
+                            let mut state = AppState::default();
+                            state.refresh_devices();
+                            sync_devices(&u, &state);
+                        }
+                        Err(e) => u.set_connect_error(format!("连接失败: {e}").into()),
+                    }
+                }
+            }).ok();
+        });
+    });
+
+    // 断开无线设备
+    let ui_weak = ui.as_weak();
+    ui.on_disconnect_requested(move |serial| {
+        let ui = ui_weak.unwrap();
+        let sn = extract_sn(&serial.to_string());
+
+        let ui_weak2 = ui.as_weak();
+        std::thread::spawn(move || {
+            let result = adb::host_disconnect(&sn);
+            let ui3 = ui_weak2.clone();
+            slint::invoke_from_event_loop(move || {
+                if let Some(u) = ui3.upgrade() {
+                    match result {
+                        Ok(_) => {
+                            u.set_status_text("已断开".into());
+                            let mut state = AppState::default();
+                            state.refresh_devices();
+                            sync_devices(&u, &state);
+                        }
+                        Err(e) => u.set_status_text(format!("断开失败: {e}").into()),
+                    }
+                }
+            }).ok();
+        });
     });
 
     ui.run()
@@ -197,5 +280,6 @@ fn sync_devices(ui: &AppWindow, app: &AppState) {
     ui.set_device_display_names(slint::ModelRc::new(slint::VecModel::from(names)));
     if let Some(sel) = &app.selected {
         ui.set_selected_device(sel.as_str().into());
+        ui.set_selected_is_wireless(adb::is_wireless_serial(sel));
     }
 }
