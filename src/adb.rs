@@ -278,8 +278,6 @@ pub struct DeviceInfo {
 
 pub fn device_info(serial: &str) -> DeviceInfo {
     const KEYS: &[&str] = &[
-        "ro.sf.width",
-        "ro.sf.height",
         "ro.product.model",
         "ro.product.brand",
         "ro.product.device",
@@ -293,26 +291,73 @@ pub fn device_info(serial: &str) -> DeviceInfo {
     let v = getprops_batch(serial, KEYS);
     // 顺序与 KEYS 对应；用辅助闭包安全取值，避免下标越界
     let get = |i: usize| v.get(i).cloned().unwrap_or_default();
-    let resolution = {
-        let w = get(0);
-        let h = get(1);
-        if !w.is_empty() && !h.is_empty() {
-            format!("{w} x {h}")
-        } else {
-            String::new()
-        }
-    };
     DeviceInfo {
-        model: get(2),
-        brand: get(3),
-        device: get(4),
-        product: get(5),
-        android_version: get(6),
-        sdk: get(7),
-        abi: get(8),
-        resolution,
-        density: get(9),
-        hostname: get(10),
+        model: get(0),
+        brand: get(1),
+        device: get(2),
+        product: get(3),
+        android_version: get(4),
+        sdk: get(5),
+        abi: get(6),
+        resolution: read_resolution(serial),
+        density: get(7),
+        hostname: get(8),
+    }
+}
+
+/// 读取屏幕分辨率。ro.sf.width/height 在绝大多数真机上并不存在，
+/// 权威做法是 `wm size`：优先取 Override size（用户改过的逻辑分辨率），
+/// 否则取 Physical size；都失败再用 dumpsys 兜底。
+fn read_resolution(serial: &str) -> String {
+    // 1) wm size
+    if let Ok(out) = shell_cmd(serial, "wm size", DEFAULT_HOST, DEFAULT_PORT) {
+        // 形如：
+        //   Physical size: 1080x2400
+        //   Override size: 1080x2160   （可选）
+        let mut physical = None;
+        let mut override_size = None;
+        for line in out.lines() {
+            let t = line.trim();
+            if let Some(rest) = t.strip_prefix("Physical size:") {
+                physical = Some(rest.trim().to_string());
+            } else if let Some(rest) = t.strip_prefix("Override size:") {
+                override_size = Some(rest.trim().to_string());
+            }
+        }
+        // 优先返回用户实际生效的 Override，否则 Physical
+        if let Some(o) = override_size.filter(|s| !s.is_empty()) {
+            return normalize_resolution(&o);
+        }
+        if let Some(p) = physical.filter(|s| !s.is_empty()) {
+            return normalize_resolution(&p);
+        }
+    }
+
+    // 2) dumpsys window displays 兜底：init=1080x1920 / cur=1080x1920
+    if let Ok(out) = shell_cmd(serial, "dumpsys window displays", DEFAULT_HOST, DEFAULT_PORT) {
+        for line in out.lines() {
+            if let Some(idx) = line.find("init=") {
+                let seg = &line[idx + "init=".len()..];
+                let token = seg.split(|c: char| c == ' ' || c == ',' || c == '}').next().unwrap_or("");
+                if token.contains('x') {
+                    return normalize_resolution(token);
+                }
+            }
+        }
+    }
+
+    String::new()
+}
+
+/// 把 "1080x2400" 统一成 "1080 x 2400"（兼容全角 x / X）
+fn normalize_resolution(s: &str) -> String {
+    let s = s.trim();
+    let cleaned: String = s.chars().filter(|c| !c.is_whitespace()).collect();
+    let parts: Vec<&str> = cleaned.split(|c| c == 'x' || c == 'X').collect();
+    if parts.len() == 2 && !parts[0].is_empty() && !parts[1].is_empty() {
+        format!("{} x {}", parts[0], parts[1])
+    } else {
+        s.to_string()
     }
 }
 
