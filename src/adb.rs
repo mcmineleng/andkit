@@ -553,7 +553,7 @@ fn shell_quote(s: &str) -> String {
 /// 拼出 pause-wrapper 命令串：`<andkit_exe> __pause_run <adb> <args...>`。
 #[cfg(windows)]
 fn ps_quote(s: &str) -> String {
-    "'" + &s.replace(''', "''") + "'"
+    "'" + &s.replace('\'', "''") + "'"
 }
 
 fn pause_runner_command(adb: &str, args: &[String]) -> Result<String, String> {
