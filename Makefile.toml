@@ -1,0 +1,65 @@
+# AndKit 构建脚本
+# 思路：cargo 用标准 target/ 目录正常编译（不折腾 target-dir），
+#       编完后由本脚本把二进制拷贝到项目根 outputs/，方便直接找。
+#
+# 用法：
+#   cargo make            # dev 构建，产物 outputs/debug/andkit
+#   cargo make build      # 同上
+#   cargo make --profile release   # 发布构建，产物 outputs/release/andkit
+#   cargo make run
+#   cargo make clean
+
+[config]
+skip_core_tasks = true
+default_to_workspace = false
+
+[env]
+PROFILE_DIR = "debug"
+CARGO_FLAG = ""
+
+[env.release]
+PROFILE_DIR = "release"
+CARGO_FLAG = "--release"
+
+[tasks.build]
+description = "cargo 正常编译 + 把二进制拷贝到 outputs/"
+category = "Build"
+script_runner = "@shell"
+script = '''
+set -e
+echo ">> profile: ${CARGO_MAKE_PROFILE} (cargo dir: target/${PROFILE_DIR})"
+
+# 1) cargo 正常编译（产物在标准 target/ 下）
+#    CARGO_FLAG 在 release profile 下为 --release，dev 下为空
+if [ "${CARGO_MAKE_PROFILE}" = "release" ]; then
+  cargo build --release
+else
+  cargo build
+fi
+
+# 2) 把二进制拷贝到 outputs/<profile>/，找起来一目了然
+mkdir -p "outputs/${PROFILE_DIR}"
+cp -f "target/${PROFILE_DIR}/andkit" "outputs/${PROFILE_DIR}/andkit"
+chmod +x "outputs/${PROFILE_DIR}/andkit" || true
+
+echo ">> done. 可执行文件: outputs/${PROFILE_DIR}/andkit"
+'''
+
+[tasks.run]
+description = "构建后运行 outputs 里的 andkit"
+dependencies = ["build"]
+script_runner = "@shell"
+script = '''
+set -e
+"./outputs/${PROFILE_DIR}/andkit"
+'''
+
+[tasks.clean]
+description = "清理 cargo target / outputs"
+script_runner = "@shell"
+script = '''
+set -e
+cargo clean 2>/dev/null || true
+rm -rf outputs
+echo ">> cleaned"
+'''
