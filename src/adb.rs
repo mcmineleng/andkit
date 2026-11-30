@@ -597,15 +597,55 @@ pub fn run_command_paused(serial: &str, cmd: &str) -> Result<(), String> {
     open_terminal_run(adb_dir.as_deref(), &runner)
 }
 
-/// 交互式命令：在新终端里执行 `adb -s <serial>`（不拼 shell），退出后 pause 保留输出。
-pub fn run_interactive_paused(serial: &str) -> Result<(), String> {
+/// 单条命令（内置文本框用）：直接调用 adb 二进制执行 `adb -s <serial> <cmd...>`，
+/// 不拼 shell、不开新窗口、不要 pty；捕获 stdout/stderr 一并返回，供界面展示。
+pub fn run_command_captured(serial: &str, cmd: &str) -> Result<String, String> {
     let adb = adb_path();
-    let args = vec!["-s".to_string(), serial.to_string()];
+    let mut args = vec!["-s".to_string(), serial.to_string()];
+    args.extend(split_command_line(cmd));
+    if args.len() <= 2 {
+        return Err("请输入要执行的 adb 命令".into());
+    }
+    let output = Command::new(&adb)
+        .args(&args)
+        .output()
+        .map_err(|e| format!("启动 adb 失败: {e}"))?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let mut combined = String::new();
+    if !stdout.is_empty() {
+        combined.push_str(&stdout);
+    }
+    if !stderr.is_empty() {
+        if !combined.is_empty() {
+            combined.push('\n');
+        }
+        combined.push_str("--- stderr ---\n");
+        combined.push_str(&stderr);
+    }
+    if combined.trim().is_empty() {
+        combined = format!("(无输出，exit {})", output.status);
+    }
+    Ok(combined)
+}
+
+/// 交互式命令：在新终端里执行 `adb -s <serial> [<cmd...>]`（不拼 shell），退出后 pause 保留输出。
+/// cmd 为空则只打开 `adb -s <serial>`，进入 adb 自身的交互模式。
+pub fn run_interactive_paused_with(serial: &str, cmd: &str) -> Result<(), String> {
+    let adb = adb_path();
+    let mut args = vec!["-s".to_string(), serial.to_string()];
+    args.extend(split_command_line(cmd));
     let runner = pause_runner_command(&adb, &args)?;
     let adb_dir = bundled_adb_dir();
     open_terminal_run(adb_dir.as_deref(), &runner)
 }
 
+/// 交互式命令（不带初始命令）：只打开 `adb -s <serial>` 交互模式。
+pub fn run_interactive_paused(serial: &str) -> Result<(), String> {
+    run_interactive_paused_with(serial, "")
+}
+
+/// 手机终端：打开新终端并自动执行 `adb -s <serial> shell`（不二次 fork、不 pause）。
 pub fn open_shell_terminal(serial: &str) -> Result<(), String> {
     let adb_dir = bundled_adb_dir();
     let shell_cmd = format!("adb -s {serial} shell");

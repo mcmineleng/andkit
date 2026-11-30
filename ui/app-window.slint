@@ -19,6 +19,7 @@ export component AppWindow inherits Window {
     in-out property <string> apk-path: "";
     in-out property <string> install-log: "";
     in-out property <string> shell-cmd: "";
+    in-out property <string> shell-interactive-cmd: "";
     in-out property <string> shell-out: "";
     in-out property <bool> shell-interactive: false;
 
@@ -55,7 +56,7 @@ export component AppWindow inherits Window {
         { index: 0, title: "设备信息" },
         { index: 1, title: "安装 APK" },
         { index: 2, title: "Shell" },
-        { index: 3, title: "ADB 终端" },
+        { index: 3, title: "手机终端" },
     ];
 
     callback select-page(int);
@@ -199,7 +200,7 @@ export component AppWindow inherits Window {
                 Text {
                     text: root.current-page == 0 ? "设备信息" :
                           root.current-page == 1 ? "安装 APK" :
-                          root.current-page == 2 ? "Shell" : "ADB 终端";
+                          root.current-page == 2 ? "Shell" : "手机终端";
                     font-size: 24px;
                     font-weight: 700;
                     color: Palette.foreground;
@@ -299,7 +300,7 @@ export component AppWindow inherits Window {
                         VerticalLayout {
                             padding: 20px;
                             spacing: 14px;
-                            // 模式切换：单条命令 / 交互式 / 系统终端
+                            // 模式切换：单条命令 / 交互式 / 手机终端
                             HorizontalLayout {
                                 spacing: 8px;
                                 Button {
@@ -313,17 +314,18 @@ export component AppWindow inherits Window {
                                     clicked => { root.toggle-shell(true); }
                                 }
                                 Button {
-                                    text: "系统终端";
+                                    text: "手机终端";
                                     width: 100px;
                                     clicked => { root.open-terminal(); }
                                 }
                             }
 
-                            // 单条命令：直接调 adb 二进制执行 `adb -s <设备> <命令>`，不拼 shell
+                            // 单条命令：直接调 adb 二进制执行 `adb -s <设备> <命令>`（不拼 shell），
+                            // 不开窗口、不要 pty，输出直接打到下面的内置文本框。
                             if !root.shell-interactive : VerticalLayout {
                                 spacing: 10px;
                                 Text {
-                                    text: "直接调用 adb 执行（不拼 shell）。命令会在新终端窗口中运行，adb 退出后窗口停留、输出可见。";
+                                    text: "直接调用 adb 执行（不拼 shell），输出显示在下方文本框。";
                                     color: Palette.foreground;
                                     opacity: 0.7;
                                     font-size: 12px;
@@ -345,9 +347,27 @@ export component AppWindow inherits Window {
                                         clicked => { root.run-shell(); }
                                     }
                                 }
+                                // 内置输出文本框（只读）
+                                Rectangle {
+                                    background: #1e1e1e;
+                                    border-radius: StyleMetrics.layout-padding;
+                                    min-height: 200px;
+                                    vertical-stretch: 1;
+                                    ScrollView {
+                                        VerticalLayout {
+                                            padding: 16px;
+                                            Text {
+                                                text: root.shell-out;
+                                                color: #d4d4d4;
+                                                font-size: 13px;
+                                                wrap: word-wrap;
+                                            }
+                                        }
+                                    }
+                                }
                             }
 
-                            // 交互式：在新终端里打开 `adb -s <设备>`（不拼 shell），退出后窗口停留
+                            // 交互式：填初始 adb 命令（不拼 shell），点启动后弹出 adb 终端窗口，退出后窗口停留
                             if root.shell-interactive : VerticalLayout {
                                 spacing: 10px;
                                 Text {
@@ -357,12 +377,21 @@ export component AppWindow inherits Window {
                                     font-size: 12px;
                                     wrap: word-wrap;
                                 }
-                                Button {
-                                    text: "启动会话";
-                                    primary: true;
-                                    width: 120px;
-                                    enabled: root.selected-device != "未选择设备";
-                                    clicked => { root.start-shell(); }
+                                HorizontalLayout {
+                                    spacing: 10px;
+                                    LineEdit {
+                                        text <=> root.shell-interactive-cmd;
+                                        placeholder-text: "可选初始命令，如：shell、logcat、devices（留空则进入 adb 交互模式）";
+                                        horizontal-stretch: 1;
+                                        accepted => { root.start-shell(); }
+                                    }
+                                    Button {
+                                        text: "启动会话";
+                                        primary: true;
+                                        width: 120px;
+                                        enabled: root.selected-device != "未选择设备";
+                                        clicked => { root.start-shell(); }
+                                    }
                                 }
                             }
                         }
@@ -377,9 +406,9 @@ export component AppWindow inherits Window {
                     VerticalLayout {
                         padding: 20px;
                         spacing: 14px;
-                        Text { text: "在新终端窗口中打开 adb 环境。"; color: Palette.foreground; font-size: 14px; }
+                        Text { text: "在新终端窗口中打开并自动执行 adb shell，直接进入手机命令行。"; color: Palette.foreground; font-size: 14px; }
                         Button {
-                            text: "打开 ADB 终端";
+                            text: "打开手机终端";
                             primary: true;
                             width: 160px;
                             enabled: root.selected-device != "未选择设备";

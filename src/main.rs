@@ -123,55 +123,70 @@ fn main() -> Result<(), slint::PlatformError> {
         ui_weak.unwrap().set_shell_interactive(interactive);
     });
 
-    // 执行单条命令：二次 fork + pause，在新终端里跑 `adb -s <serial> <cmd>`，不拼 shell。
-    // adb 退出后终端 pause 住，输出仍可见。
+    // 执行单条命令：不开窗口、不要 pty，后台直接调 adb 二进制执行
+    // `adb -s <serial> <cmd>`（不拼 shell），捕获输出打到内置文本框。
     let ui_weak = ui.as_weak();
     ui.on_run_shell(move || {
-        let ui = ui_weak.unwrap();
+        let ui = match ui_weak.upgrade() { Some(u) => u, None => return };
         let display = ui.get_selected_device().to_string();
         let sn = extract_sn(&display);
-        let cmd = ui.get_shell_cmd().to_string();
+        let cmd = ui.get_shell_cmd().to_string().trim().to_string();
         if sn.is_empty() {
             ui.set_status_text("请先选择设备".into());
             return;
         }
-        if cmd.trim().is_empty() {
+        if cmd.is_empty() {
             ui.set_status_text("请输入要执行的 adb 命令".into());
             return;
         }
-        match adb::run_command_paused(&sn, cmd.trim()) {
-            Ok(()) => ui.set_status_text("已在新终端执行单条命令".into()),
-            Err(e) => ui.set_status_text(format!("执行失败: {e}").into()),
-        }
+        ui.set_shell_out("执行中…\n".into());
+        let ui_weak2 = ui.as_weak();
+        std::thread::spawn(move || {
+            let result = adb::run_command_captured(&sn, &cmd);
+            slint::invoke_from_event_loop(move || {
+                if let Some(u) = ui_weak2.upgrade() {
+                    match result {
+                        Ok(out) => {
+                            u.set_shell_out(out.into());
+                            u.set_status_text("命令执行完成".into());
+                        }
+                        Err(e) => {
+                            u.set_shell_out(format!("执行失败: {e}").into());
+                            u.set_status_text("命令执行失败".into());
+                        }
+                    }
+                }
+            }).ok();
+        });
     });
 
-    // 启动交互式命令：二次 fork + pause，在新终端里跑 `adb -s <serial>`，不拼 shell。
+    // 启动交互式命令：二次 fork + pause，在新终端里跑 `adb -s <serial> [<cmd>]`（不拼 shell）。
+    // 输入框可填初始 adb 命令（如 shell、logcat），留空则进入 adb 交互模式。
     let ui_weak = ui.as_weak();
     ui.on_start_shell(move || {
         let ui = ui_weak.unwrap();
         let display = ui.get_selected_device().to_string();
         let sn = extract_sn(&display);
+        let cmd = ui.get_shell_interactive_cmd().to_string().trim().to_string();
         if sn.is_empty() {
             ui.set_status_text("请先选择设备".into());
             return;
         }
-        match adb::run_interactive_paused(&sn) {
+        match adb::run_interactive_paused_with(&sn, &cmd) {
             Ok(()) => ui.set_status_text("已在新终端启动交互式 adb".into()),
             Err(e) => ui.set_status_text(format!("启动失败: {e}").into()),
         }
     });
 
-    // 打开终端
+    // 手机终端：打开新终端并自动执行 `adb -s <serial> shell`（不二次 fork、不 pause）。
     let ui_weak = ui.as_weak();
     ui.on_open_terminal(move || {
         let ui = ui_weak.unwrap();
         let display = ui.get_selected_device().to_string();
         let sn = extract_sn(&display);
         if sn.is_empty() { return; }
-        // 交互式与系统终端都直接开 adb 环境（不往前面拼 shell），
-        // 用户在终端里自行输入完整 adb 命令，获得最大自由度
-        match adb::open_adb_terminal() {
-            Ok(()) => ui.set_status_text("已在系统终端打开 adb 环境（可直接输入 adb 命令）".into()),
+        match adb::open_shell_terminal(&sn) {
+            Ok(()) => ui.set_status_text("已在手机终端打开 adb shell".into()),
             Err(e) => ui.set_status_text(format!("打开终端失败: {e}").into()),
         }
     });
