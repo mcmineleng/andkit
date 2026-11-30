@@ -597,36 +597,73 @@ pub fn run_command_paused(serial: &str, cmd: &str) -> Result<(), String> {
     open_terminal_run(adb_dir.as_deref(), &runner)
 }
 
-/// 单条命令（内置文本框用）：直接调用 adb 二进制执行 `adb -s <serial> <cmd...>`，
-/// 不拼 shell、不开新窗口、不要 pty；捕获 stdout/stderr 一并返回，供界面展示。
+/// 判断是否为「无需指定设备」的 host 级服务，并返回对应的协议 payload。
+/// 参照 adb client 的分发：这些命令由 adb server 自己处理，走 `host:...`，不经设备 transport。
+fn host_service_payload(args: &[String]) -> Option<String> {
+    let cmd = args.first()?.as_str();
+    match cmd {
+        // 设备枚举 / server 管理
+        "devices" => Some("host:devices".into()),
+        "version" => Some("host:version".into()),
+        "kill-server" => Some("host:kill-server".into()),
+        "start-server" => Some("host:start-server".into()),
+        "transport-any" => Some("host:transport-any".into()),
+        // 无线连接：`adb connect HOST[:PORT]`
+        "connect" => args.get(1).map(|a| format!("host:connect:{a}")),
+        "disconnect" => {
+            let addr = args.get(1).map(|s| s.as_str()).unwrap_or("");
+            Some(format!("host:disconnect:{addr}"))
+        }
+        _ => None,
+    }
+}
+
+/// 单条命令（内置文本框用）：真正的非交互式——直接走 adb host server 协议（TCP 5037），
+/// 不开新窗口、不要 pty、不 spawn adb 二进制。
+/// - host 级服务（devices / version / connect / disconnect ...）走 `host:...`；
+/// - 设备级命令先 `host:transport:<serial>` 再发 `shell:...`（默认）或 `exec:...`（`adb exec` 原始流）；
+///   不自动补 `shell`，输入 `shell ls /data`、`logcat -d`、`exec cmd` 都按原文处理。
+/// 回传 stdout/stderr 合并文本，供界面展示。
 pub fn run_command_captured(serial: &str, cmd: &str) -> Result<String, String> {
-    let adb = adb_path();
-    let mut args = vec!["-s".to_string(), serial.to_string()];
-    args.extend(split_command_line(cmd));
-    if args.len() <= 2 {
+    let args = split_command_line(cmd);
+    if args.is_empty() {
         return Err("请输入要执行的 adb 命令".into());
     }
-    let output = Command::new(&adb)
-        .args(&args)
-        .output()
-        .map_err(|e| format!("启动 adb 失败: {e}"))?;
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    let mut combined = String::new();
-    if !stdout.is_empty() {
-        combined.push_str(&stdout);
+
+    // 1) host 级服务：直接问 server，不经设备
+    if let Some(payload) = host_service_payload(&args) {
+        let mut s = connect(DEFAULT_HOST, DEFAULT_PORT).map_err(|e| e.to_string())?;
+        send_req(&mut s, &payload).map_err(|e| e.to_string())?;
+        expect_okay(&mut s).map_err(|e| e.to_string())?;
+        let out = read_len_prefixed(&mut s).unwrap_or_default();
+        return Ok(if out.trim().is_empty() { "(无输出)".into() } else { out });
     }
-    if !stderr.is_empty() {
-        if !combined.is_empty() {
-            combined.push('\n');
+
+    // 2) 设备级命令：切到设备 transport 后再发 shell:/exec:
+    let payload = match args[0].as_str() {
+        "shell" => {
+            if args.len() < 2 {
+                return Err("shell 后请填写要执行的命令".into());
+            }
+            format!("shell:{}", args[1..].join(" "))
         }
-        combined.push_str("--- stderr ---\n");
-        combined.push_str(&stderr);
-    }
-    if combined.trim().is_empty() {
-        combined = format!("(无输出，exit {})", output.status);
-    }
-    Ok(combined)
+        "exec" => {
+            if args.len() < 2 {
+                return Err("exec 后请填写要执行的命令".into());
+            }
+            format!("exec:{}", args[1..].join(" "))
+        }
+        // 未显式写 shell/exec 时，默认当作设备上的 shell 命令
+        _ => format!("shell:{}", args.join(" ")),
+    };
+
+    let mut s = connect(DEFAULT_HOST, DEFAULT_PORT).map_err(|e| e.to_string())?;
+    send_req(&mut s, &format!("host:transport:{serial}")).map_err(|e| e.to_string())?;
+    expect_okay(&mut s).map_err(|e| e.to_string())?;
+    send_req(&mut s, &payload).map_err(|e| e.to_string())?;
+    expect_okay(&mut s).map_err(|e| e.to_string())?;
+    let out = read_to_end_lossy(&mut s);
+    Ok(if out.trim().is_empty() { "(无输出)".into() } else { out })
 }
 
 /// 交互式命令：在新终端里执行 `adb -s <serial> [<cmd...>]`（不拼 shell），退出后 pause 保留输出。
