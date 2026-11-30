@@ -18,10 +18,8 @@ fn main() -> Result<(), slint::PlatformError> {
     let ui_weak = ui.as_weak();
     ui.on_refresh_devices(move || {
         let ui = ui_weak.unwrap();
-        let mut state = AppState::default();
-        state.refresh_devices();
-        sync_devices(&ui, &state);
-        ui.set_status_text(format!("找到 {} 台设备", state.devices.len()).into());
+        refresh_and_sync(&ui);
+        ui.set_status_text(format!("已刷新设备列表").into());
     });
 
     // ComboBox 选择设备
@@ -209,9 +207,7 @@ fn main() -> Result<(), slint::PlatformError> {
                         Ok(msg) => {
                             u.set_connect_popup_open(false);
                             u.set_status_text(format!("已连接: {msg}").into());
-                            let mut state = AppState::default();
-                            state.refresh_devices();
-                            sync_devices(&u, &state);
+                            refresh_and_sync(&u);
                         }
                         Err(e) => u.set_connect_error(format!("连接失败: {e}").into()),
                     }
@@ -235,9 +231,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     match result {
                         Ok(_) => {
                             u.set_status_text("已断开".into());
-                            let mut state = AppState::default();
-                            state.refresh_devices();
-                            sync_devices(&u, &state);
+                            refresh_and_sync(&u);
                         }
                         Err(e) => u.set_status_text(format!("断开失败: {e}").into()),
                     }
@@ -250,7 +244,14 @@ fn main() -> Result<(), slint::PlatformError> {
 }
 
 fn extract_sn(display: &str) -> String {
-    display.split(' ').next().unwrap_or("").to_string()
+    // 显示名格式由 sync_devices 生成为 "{sn} [{state}]"，
+    // 这里取最后一个 " [" 之前的片段作为序列号，比按空格切分更稳
+    // （即便状态段里含空格也不会误切）。
+    let sn = match display.rfind(" [") {
+        Some(idx) => &display[..idx],
+        None => display,
+    };
+    sn.trim().to_string()
 }
 
 struct AppState {
@@ -271,6 +272,14 @@ impl AppState {
             self.selected = self.devices.first().map(|(sn, _)| sn.clone());
         }
     }
+}
+
+/// 统一的“刷新设备 + 同步到 UI”入口：所有需要刷新设备的地方都走这里，
+/// 复用同一套 AppState 生命周期，避免在各回调里各自 `AppState::default()` 重复握手。
+fn refresh_and_sync(ui: &AppWindow) {
+    let mut state = AppState::default();
+    state.refresh_devices();
+    sync_devices(ui, &state);
 }
 
 fn sync_devices(ui: &AppWindow, app: &AppState) {

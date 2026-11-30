@@ -1,11 +1,16 @@
-import { Button, LineEdit, ScrollView, ComboBox, ProgressIndicator } from "std-widgets.slint";
+import { Button, LineEdit, ScrollView, ComboBox, ProgressIndicator, ListView, Palette, StyleMetrics } from "std-widgets.slint";
+
+// 侧边栏导航项的数据
+struct NavItem {
+    index: int,
+    title: string,
+}
 
 export component AppWindow inherits Window {
     title: "AndKit";
     preferred-width: 1000px;
     preferred-height: 680px;
-    background: #f5f6f8;
-    default-font-family: "Noto Sans CJK SC";
+    background: Palette.background;
 
     in-out property <int> current-page: 0;
     in-out property <string> status-text: "就绪";
@@ -42,6 +47,17 @@ export component AppWindow inherits Window {
     in-out property <string> connect-addr: "";
     in-out property <string> connect-error: "";
 
+    // 侧边栏折叠状态（汉堡菜单控制）
+    in-out property <bool> sidebar-collapsed: false;
+
+    // 导航项模型
+    property <[NavItem]> nav-model: [
+        { index: 0, title: "设备信息" },
+        { index: 1, title: "安装 APK" },
+        { index: 2, title: "Shell" },
+        { index: 3, title: "ADB 终端" },
+    ];
+
     callback select-page(int);
     callback refresh-devices();
     callback device-selected(string);
@@ -59,19 +75,28 @@ export component AppWindow inherits Window {
         // ===== 顶栏 =====
         Rectangle {
             height: 56px;
-            background: white;
+            background: Palette.alternate-background;
             HorizontalLayout {
-                padding-left: 24px;
+                padding-left: 12px;
                 padding-right: 24px;
                 spacing: 12px;
                 cross-axis-alignment: center;
 
-                Text { text: "当前设备："; font-size: 14px; color: #5f6368; }
+                // 汉堡菜单键：折叠/展开侧边栏（真正的 Fluent 风格按钮）
+                Button {
+                    text: "☰";
+                    width: 40px;
+                    height: 32px;
+                    clicked => { root.sidebar-collapsed = !root.sidebar-collapsed; }
+                }
 
+                Text { text: "当前设备："; font-size: 14px; color: Palette.foreground; }
+
+                // 选设备 ComboBox：不再套自定义外框，直接用 Fluent 原生边框
                 ComboBox {
                     width: 300px;
-                    model: device-display-names;
-                    current-value: selected-device;
+                    model: root.device-display-names;
+                    current-value: root.selected-device;
                     selected(value) => { root.device-selected(value); }
                 }
 
@@ -87,122 +112,72 @@ export component AppWindow inherits Window {
                     clicked => { root.connect-popup-open = true; root.connect-error = ""; }
                 }
 
-                if selected-is-wireless : Button {
+                if root.selected-is-wireless : Button {
                     text: "断开";
                     width: 70px;
-                    clicked => { root.disconnect-requested(selected-device); }
+                    clicked => { root.disconnect-requested(root.selected-device); }
                 }
             }
             Rectangle {
                 y: parent.height - 1px;
                 width: parent.width;
                 height: 1px;
-                background: #e8eaed;
+                background: Palette.border;
             }
         }
 
         HorizontalLayout {
-            // ===== 侧边栏 =====
-            Rectangle {
+            // ===== 侧边栏（可折叠，用 Fluent ListView 渲染导航项） =====
+            if !root.sidebar-collapsed : Rectangle {
                 width: 230px;
-                background: white;
+                background: Palette.alternate-background;
 
                 Rectangle {
                     x: parent.width - 1px;
                     width: 1px;
                     height: parent.height;
-                    background: #e8eaed;
+                    background: Palette.border;
                 }
 
                 VerticalLayout {
-                    padding: 16px;
-                    spacing: 4px;
+                    padding: 12px;
+                    spacing: 6px;
 
                     Rectangle {
-                        height: 56px;
+                        height: 48px;
                         Text {
                             text: "AndKit";
                             font-size: 20px;
                             font-weight: 700;
-                            color: #1a1c1e;
+                            color: Palette.foreground;
                             vertical-alignment: center;
+                            x: 8px;
                         }
                     }
 
-                    Rectangle {
-                        height: 42px;
-                        border-radius: 8px;
-                        background: ta0.has-hover
-                            ? (current-page == 0 ? #d2e3fc : #f1f3f4)
-                            : (current-page == 0 ? #e8f0fe : transparent);
-                        Text {
-                            text: "设备信息";
-                            color: current-page == 0 ? #1967d2 : #3c4043;
-                            font-size: 14px;
-                            font-weight: current-page == 0 ? 600 : 400;
-                            vertical-alignment: center;
-                            x: 14px;
-                        }
-                        ta0 := TouchArea {
-                            clicked => { root.select-page(0); }
-                        }
-                    }
-
-                    Rectangle {
-                        height: 42px;
-                        border-radius: 8px;
-                        background: ta1.has-hover
-                            ? (current-page == 1 ? #d2e3fc : #f1f3f4)
-                            : (current-page == 1 ? #e8f0fe : transparent);
-                        Text {
-                            text: "安装 APK";
-                            color: current-page == 1 ? #1967d2 : #3c4043;
-                            font-size: 14px;
-                            vertical-alignment: center;
-                            x: 14px;
-                        }
-                        ta1 := TouchArea {
-                            clicked => { root.select-page(1); }
+                    // 导航列表：用真正的 ListView 控件，获得 Fluent 选中高亮与悬停
+                    nav-list := ListView {
+                        vertical-stretch: 1;
+                        for item in root.nav-model : Rectangle {
+                            height: 42px;
+                            border-radius: StyleMetrics.layout-padding;
+                            // 选中态用 Fluent 主题色，悬停态用淡色
+                            background: ta.has-hover
+                                ? (root.current-page == item.index ? Palette.accent-background.darker(0.1) : Palette.alternate-background.darker(0.05))
+                                : (root.current-page == item.index ? Palette.accent-background : transparent);
+                            Text {
+                                text: item.title;
+                                color: root.current-page == item.index ? Palette.accent-foreground : Palette.foreground;
+                                font-size: 14px;
+                                font-weight: root.current-page == item.index ? 600 : 400;
+                                vertical-alignment: center;
+                                x: 14px;
+                            }
+                            ta := TouchArea {
+                                clicked => { root.select-page(item.index); }
+                            }
                         }
                     }
-
-                    Rectangle {
-                        height: 42px;
-                        border-radius: 8px;
-                        background: ta2.has-hover
-                            ? (current-page == 2 ? #d2e3fc : #f1f3f4)
-                            : (current-page == 2 ? #e8f0fe : transparent);
-                        Text {
-                            text: "Shell";
-                            color: current-page == 2 ? #1967d2 : #3c4043;
-                            font-size: 14px;
-                            vertical-alignment: center;
-                            x: 14px;
-                        }
-                        ta2 := TouchArea {
-                            clicked => { root.select-page(2); }
-                        }
-                    }
-
-                    Rectangle {
-                        height: 42px;
-                        border-radius: 8px;
-                        background: ta3.has-hover
-                            ? (current-page == 3 ? #d2e3fc : #f1f3f4)
-                            : (current-page == 3 ? #e8f0fe : transparent);
-                        Text {
-                            text: "ADB 终端";
-                            color: current-page == 3 ? #1967d2 : #3c4043;
-                            font-size: 14px;
-                            vertical-alignment: center;
-                            x: 14px;
-                        }
-                        ta3 := TouchArea {
-                            clicked => { root.select-page(3); }
-                        }
-                    }
-
-                    Rectangle { vertical-stretch: 1; }
 
                     Button {
                         height: 36px;
@@ -221,47 +196,47 @@ export component AppWindow inherits Window {
                 spacing: 20px;
 
                 Text {
-                    text: current-page == 0 ? "设备信息" :
-                          current-page == 1 ? "安装 APK" :
-                          current-page == 2 ? "Shell" : "ADB 终端";
+                    text: root.current-page == 0 ? "设备信息" :
+                          root.current-page == 1 ? "安装 APK" :
+                          root.current-page == 2 ? "Shell" : "ADB 终端";
                     font-size: 24px;
                     font-weight: 700;
-                    color: #1a1c1e;
+                    color: Palette.foreground;
                 }
 
-                if current-page == 0 : VerticalLayout {
+                if root.current-page == 0 : VerticalLayout {
                     spacing: 16px;
-                    if has-info : Rectangle {
-                        background: white;
-                        border-radius: 12px;
+                    if root.has-info : Rectangle {
+                        background: Palette.background;
+                        border-radius: StyleMetrics.layout-padding;
                         border-width: 1px;
-                        border-color: #e8eaed;
+                        border-color: Palette.border;
                         VerticalLayout {
                             padding: 20px;
                             spacing: 10px;
-                            Text { text: "型号：" + info-model; font-size: 14px; color: #3c4043; }
-                            Text { text: "品牌：" + info-brand; font-size: 14px; color: #3c4043; }
-                            Text { text: "Android：" + info-android; font-size: 14px; color: #3c4043; }
-                            Text { text: "SDK：" + info-sdk; font-size: 14px; color: #3c4043; }
-                            Text { text: "分辨率：" + info-resolution; font-size: 14px; color: #3c4043; }
-                            Text { text: "密度：" + info-density; font-size: 14px; color: #3c4043; }
+                            Text { text: "型号：" + root.info-model; font-size: 14px; color: Palette.foreground; }
+                            Text { text: "品牌：" + root.info-brand; font-size: 14px; color: Palette.foreground; }
+                            Text { text: "Android：" + root.info-android; font-size: 14px; color: Palette.foreground; }
+                            Text { text: "SDK：" + root.info-sdk; font-size: 14px; color: Palette.foreground; }
+                            Text { text: "分辨率：" + root.info-resolution; font-size: 14px; color: Palette.foreground; }
+                            Text { text: "密度：" + root.info-density; font-size: 14px; color: Palette.foreground; }
                         }
                     }
                     Button {
                         text: "读取信息";
                         width: 120px;
-                        enabled: selected-device != "未选择设备";
+                        enabled: root.selected-device != "未选择设备";
                         clicked => { root.load-info(); }
                     }
                 }
 
-                if current-page == 1 : VerticalLayout {
+                if root.current-page == 1 : VerticalLayout {
                     spacing: 16px;
                     Rectangle {
-                        background: white;
-                        border-radius: 12px;
+                        background: Palette.background;
+                        border-radius: StyleMetrics.layout-padding;
                         border-width: 1px;
-                        border-color: #e8eaed;
+                        border-color: Palette.border;
                         VerticalLayout {
                             padding: 20px;
                             spacing: 14px;
@@ -280,29 +255,30 @@ export component AppWindow inherits Window {
                             }
                             Button {
                                 text: "安装到设备";
+                                primary: true;
                                 width: 140px;
-                                enabled: selected-device != "未选择设备"
-                                    && apk-path != ""
-                                    && !install-in-progress;
+                                enabled: root.selected-device != "未选择设备"
+                                    && root.apk-path != ""
+                                    && !root.install-in-progress;
                                 clicked => { root.install-apk(); }
                             }
-                            if install-in-progress : VerticalLayout {
+                            if root.install-in-progress : VerticalLayout {
                                 spacing: 8px;
-                                Text { text: install-status; font-size: 13px; color: #5f6368; }
-                                if install-status == "正在发送安装包" : ProgressIndicator {
-                                    progress: install-progress / 100.0;
+                                Text { text: root.install-status; font-size: 13px; color: Palette.foreground; }
+                                if root.install-status == "正在发送安装包" : ProgressIndicator {
+                                    progress: root.install-progress / 100.0;
                                 }
                             }
                         }
                     }
-                    if install-log != "" : Rectangle {
+                    if root.install-log != "" : Rectangle {
                         background: #1e1e1e;
-                        border-radius: 10px;
+                        border-radius: StyleMetrics.layout-padding;
                         ScrollView {
                             VerticalLayout {
                                 padding: 16px;
                                 Text {
-                                    text: install-log;
+                                    text: root.install-log;
                                     color: #d4d4d4;
                                     font-size: 13px;
                                     wrap: word-wrap;
@@ -312,13 +288,13 @@ export component AppWindow inherits Window {
                     }
                 }
 
-                if current-page == 2 : VerticalLayout {
+                if root.current-page == 2 : VerticalLayout {
                     spacing: 16px;
                     Rectangle {
-                        background: white;
-                        border-radius: 12px;
+                        background: Palette.background;
+                        border-radius: StyleMetrics.layout-padding;
                         border-width: 1px;
-                        border-color: #e8eaed;
+                        border-color: Palette.border;
                         VerticalLayout {
                             padding: 20px;
                             spacing: 14px;
@@ -340,7 +316,7 @@ export component AppWindow inherits Window {
                                     clicked => { root.open-terminal(); }
                                 }
                             }
-                            if !shell-interactive : VerticalLayout {
+                            if !root.shell-interactive : VerticalLayout {
                                 spacing: 12px;
                                 HorizontalLayout {
                                     spacing: 10px;
@@ -351,19 +327,20 @@ export component AppWindow inherits Window {
                                     }
                                     Button {
                                         text: "执行";
+                                        primary: true;
                                         width: 80px;
-                                        enabled: selected-device != "未选择设备" && shell-cmd != "";
+                                        enabled: root.selected-device != "未选择设备" && root.shell-cmd != "";
                                         clicked => { root.run-shell(); }
                                     }
                                 }
-                                if shell-out != "" : Rectangle {
+                                if root.shell-out != "" : Rectangle {
                                     background: #1e1e1e;
-                                    border-radius: 10px;
+                                    border-radius: StyleMetrics.layout-padding;
                                     ScrollView {
                                         VerticalLayout {
                                             padding: 16px;
                                             Text {
-                                                text: shell-out;
+                                                text: root.shell-out;
                                                 color: #d4d4d4;
                                                 font-size: 13px;
                                                 wrap: word-wrap;
@@ -376,19 +353,20 @@ export component AppWindow inherits Window {
                     }
                 }
 
-                if current-page == 3 : Rectangle {
-                    background: white;
-                    border-radius: 12px;
+                if root.current-page == 3 : Rectangle {
+                    background: Palette.background;
+                    border-radius: StyleMetrics.layout-padding;
                     border-width: 1px;
-                    border-color: #e8eaed;
+                    border-color: Palette.border;
                     VerticalLayout {
                         padding: 20px;
                         spacing: 14px;
-                        Text { text: "在新终端窗口中打开 adb 环境。"; color: #5f6368; font-size: 14px; }
+                        Text { text: "在新终端窗口中打开 adb 环境。"; color: Palette.foreground; font-size: 14px; }
                         Button {
                             text: "打开 ADB 终端";
+                            primary: true;
                             width: 160px;
-                            enabled: selected-device != "未选择设备";
+                            enabled: root.selected-device != "未选择设备";
                             clicked => { root.open-terminal(); }
                         }
                     }
@@ -397,26 +375,25 @@ export component AppWindow inherits Window {
                 Rectangle { vertical-stretch: 1; }
             }
         }
-    }
 
-    // ===== 底部状态栏 =====
-    Rectangle {
-        y: parent.height - 32px;
-        width: 100%;
-        height: 32px;
-        background: white;
+        // ===== 底部状态栏 =====
         Rectangle {
-            y: 0;
-            width: parent.width;
-            height: 1px;
-            background: #e8eaed;
-        }
-        Text {
-            text: status-text;
-            color: #80868b;
-            font-size: 12px;
-            x: 16px;
-            vertical-alignment: center;
+            height: 32px;
+            background: Palette.alternate-background;
+            Rectangle {
+                y: 0;
+                width: parent.width;
+                height: 1px;
+                background: Palette.border;
+            }
+            Text {
+                text: root.status-text;
+                color: Palette.foreground;
+                opacity: 0.6;
+                font-size: 12px;
+                x: 16px;
+                vertical-alignment: center;
+            }
         }
     }
 
@@ -427,16 +404,16 @@ export component AppWindow inherits Window {
         height: 220px;
 
         Rectangle {
-            background: white;
-            border-radius: 12px;
+            background: Palette.background;
+            border-radius: StyleMetrics.layout-padding;
             border-width: 1px;
-            border-color: #e8eaed;
+            border-color: Palette.border;
 
             VerticalLayout {
                 padding: 20px;
                 spacing: 12px;
 
-                Text { text: "配对无线调试设备"; font-size: 16px; font-weight: 600; }
+                Text { text: "配对无线调试设备"; font-size: 16px; font-weight: 600; color: Palette.foreground; }
 
                 LineEdit {
                     placeholder-text: "IP:配对端口（如 192.168.1.5:37123）";
@@ -448,8 +425,8 @@ export component AppWindow inherits Window {
                     text <=> root.pair-code;
                 }
 
-                if pair-error != "" : Text {
-                    text: pair-error;
+                if root.pair-error != "" : Text {
+                    text: root.pair-error;
                     color: #d93025;
                     font-size: 12px;
                 }
@@ -464,6 +441,7 @@ export component AppWindow inherits Window {
                     }
                     Button {
                         text: "配对";
+                        primary: true;
                         width: 70px;
                         clicked => { root.pair-requested(root.pair-addr, root.pair-code); }
                     }
@@ -479,24 +457,24 @@ export component AppWindow inherits Window {
         height: 190px;
 
         Rectangle {
-            background: white;
-            border-radius: 12px;
+            background: Palette.background;
+            border-radius: StyleMetrics.layout-padding;
             border-width: 1px;
-            border-color: #e8eaed;
+            border-color: Palette.border;
 
             VerticalLayout {
                 padding: 20px;
                 spacing: 12px;
 
-                Text { text: "添加无线设备"; font-size: 16px; font-weight: 600; }
+                Text { text: "添加无线设备"; font-size: 16px; font-weight: 600; color: Palette.foreground; }
 
                 LineEdit {
                     placeholder-text: "IP:连接端口（如 192.168.1.5:43123）";
                     text <=> root.connect-addr;
                 }
 
-                if connect-error != "" : Text {
-                    text: connect-error;
+                if root.connect-error != "" : Text {
+                    text: root.connect-error;
                     color: #d93025;
                     font-size: 12px;
                 }
@@ -511,6 +489,7 @@ export component AppWindow inherits Window {
                     }
                     Button {
                         text: "连接";
+                        primary: true;
                         width: 70px;
                         clicked => { root.connect-requested(root.connect-addr); }
                     }

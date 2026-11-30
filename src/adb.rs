@@ -133,6 +133,39 @@ fn getprop(serial: &str, key: &str) -> String {
     }
 }
 
+/// 在一次 shell 会话里批量读取多个 prop，避免每个键都新建一条 TCP 连接。
+/// 用 `\x1f`（单元分隔符）作为分隔，逐行输出 `值`，顺序与 keys 对应。
+fn getprops_batch(serial: &str, keys: &[&str]) -> Vec<String> {
+    if keys.is_empty() {
+        return Vec::new();
+    }
+    // 拼一条命令：getprop k1; echo <sep>; getprop k2; echo <sep>; ...
+    const SEP: &str = "__ANDKIT_SEP__";
+    let mut cmd = String::new();
+    for (i, k) in keys.iter().enumerate() {
+        if i > 0 {
+            cmd.push_str("; echo '");
+            cmd.push_str(SEP);
+            cmd.push_str("'; ");
+        }
+        cmd.push_str("getprop ");
+        cmd.push_str(k);
+    }
+    let raw = match shell_cmd(serial, &cmd, DEFAULT_HOST, DEFAULT_PORT) {
+        Ok(v) => v,
+        Err(_) => return vec![String::new(); keys.len()],
+    };
+    let parts: Vec<String> = raw.split(SEP).map(|s| s.trim().to_string()).collect();
+    // 对齐数量：不足补空，多余截断
+    let mut out = vec![String::new(); keys.len()];
+    for (i, slot) in out.iter_mut().enumerate() {
+        if let Some(p) = parts.get(i) {
+            *slot = p.clone();
+        }
+    }
+    out
+}
+
 #[derive(Debug, Default, Clone)]
 pub struct DeviceInfo {
     pub model: String,
@@ -148,24 +181,42 @@ pub struct DeviceInfo {
 }
 
 pub fn device_info(serial: &str) -> DeviceInfo {
-    let w = getprop(serial, "ro.sf.width");
-    let h = getprop(serial, "ro.sf.height");
-    let resolution = if !w.is_empty() && !h.is_empty() {
-        format!("{w} x {h}")
-    } else {
-        String::new()
+    const KEYS: &[&str] = &[
+        "ro.sf.width",
+        "ro.sf.height",
+        "ro.product.model",
+        "ro.product.brand",
+        "ro.product.device",
+        "ro.product.name",
+        "ro.build.version.release",
+        "ro.build.version.sdk",
+        "ro.product.cpu.abi",
+        "ro.sf.lcd_density",
+        "net.hostname",
+    ];
+    let v = getprops_batch(serial, KEYS);
+    // 顺序与 KEYS 对应；用辅助闭包安全取值，避免下标越界
+    let get = |i: usize| v.get(i).cloned().unwrap_or_default();
+    let resolution = {
+        let w = get(0);
+        let h = get(1);
+        if !w.is_empty() && !h.is_empty() {
+            format!("{w} x {h}")
+        } else {
+            String::new()
+        }
     };
     DeviceInfo {
-        model: getprop(serial, "ro.product.model"),
-        brand: getprop(serial, "ro.product.brand"),
-        device: getprop(serial, "ro.product.device"),
-        product: getprop(serial, "ro.product.name"),
-        android_version: getprop(serial, "ro.build.version.release"),
-        sdk: getprop(serial, "ro.build.version.sdk"),
-        abi: getprop(serial, "ro.product.cpu.abi"),
+        model: get(2),
+        brand: get(3),
+        device: get(4),
+        product: get(5),
+        android_version: get(6),
+        sdk: get(7),
+        abi: get(8),
         resolution,
-        density: getprop(serial, "ro.sf.lcd_density"),
-        hostname: getprop(serial, "net.hostname"),
+        density: get(9),
+        hostname: get(10),
     }
 }
 
@@ -183,8 +234,14 @@ pub fn push_file(
     remote_path: &str,
     mut progress: impl FnMut(u64, u64),
 ) -> Result<(), AdbError> {
-    let data = std::fs::read(local_path).map_err(|e| AdbError::Io(format!("读取文件失败: {e}")))?;
-    let total = data.len() as u64;
+    use std::io::Read as _;
+
+    let mut file = std::fs::File::open(local_path)
+        .map_err(|e| AdbError::Io(format!("读取文件失败: {e}")))?;
+    let total = file
+        .metadata()
+        .map_err(|e| AdbError::Io(format!("读取文件信息失败: {e}")))?
+        .len();
 
     let mut s = connect(DEFAULT_HOST, DEFAULT_PORT)?;
     send_req(&mut s, &format!("host:transport:{serial}"))?;
@@ -196,12 +253,18 @@ pub fn push_file(
     write_sync_header(&mut s, b"SEND", send_payload.len() as u32)?;
     s.write_all(send_payload.as_bytes()).map_err(|e| AdbError::Io(e.to_string()))?;
 
+    // 流式读取并分块发送，避免把整个 APK 一次性载入内存
     const CHUNK: usize = 64 * 1024;
+    let mut buf = vec![0u8; CHUNK];
     let mut sent: u64 = 0;
-    for chunk in data.chunks(CHUNK) {
-        write_sync_header(&mut s, b"DATA", chunk.len() as u32)?;
-        s.write_all(chunk).map_err(|e| AdbError::Io(e.to_string()))?;
-        sent += chunk.len() as u64;
+    loop {
+        let n = file.read(&mut buf).map_err(|e| AdbError::Io(e.to_string()))?;
+        if n == 0 {
+            break;
+        }
+        write_sync_header(&mut s, b"DATA", n as u32)?;
+        s.write_all(&buf[..n]).map_err(|e| AdbError::Io(e.to_string()))?;
+        sent += n as u64;
         progress(sent, total);
     }
 
