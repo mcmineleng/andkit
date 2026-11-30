@@ -104,6 +104,102 @@ pub fn shell_run(serial: &str, cmd: &str) -> Result<String, AdbError> {
     shell_cmd(serial, cmd, DEFAULT_HOST, DEFAULT_PORT)
 }
 
+/// 把一行命令按 shell 规则切成参数（支持单/双引号、反斜杠转义空格）。
+fn split_command_line(cmd: &str) -> Vec<String> {
+    let mut args = Vec::new();
+    let mut cur = String::new();
+    let mut chars = cmd.chars().peekable();
+    let mut quote: Option<char> = None;
+    while let Some(c) = chars.next() {
+        match quote {
+            Some(q) => {
+                if c == q {
+                    quote = None;
+                } else if c == '\\' && (q == '"') {
+                    // 双引号内反斜杠仅对特殊字符转义，这里简化：转义下一个字符
+                    if let Some(&next) = chars.peek() {
+                        if next == '"' || next == '\\' {
+                            if let Some(n) = chars.next() {
+                                cur.push(n);
+                            }
+                            continue;
+                        }
+                    }
+                    cur.push(c);
+                } else {
+                    cur.push(c);
+                }
+            }
+            None => {
+                if c == '"' || c == '\'' {
+                    quote = Some(c);
+                } else if c == '\\' {
+                    // 引号外反斜杠转义下一个字符（含空格）
+                    if let Some(&next) = chars.peek() {
+                        if next.is_whitespace() || next == '\\' || next == '"' || next == '\'' {
+                            if let Some(n) = chars.next() {
+                                cur.push(n);
+                            }
+                            continue;
+                        }
+                    }
+                    cur.push(c);
+                } else if c.is_whitespace() {
+                    if !cur.is_empty() {
+                        args.push(std::mem::take(&mut cur));
+                    }
+                } else {
+                    cur.push(c);
+                }
+            }
+        }
+    }
+    if !cur.is_empty() {
+        args.push(cur);
+    }
+    args
+}
+
+/// 直接调用 adb 二进制执行 `adb -s <serial> <cmd...>`，
+/// 不往前面拼 `shell`，完全交给用户自由输入（如 `shell ls /data`、`devices`、
+/// `install app.apk`、`logcat -d` 等）。返回合并后的 stdout/stderr。
+pub fn run_device_command(serial: &str, cmd: &str) -> Result<String, AdbError> {
+    let mut full: Vec<String> = Vec::new();
+    full.push("-s".to_string());
+    full.push(serial.to_string());
+    full.extend(split_command_line(cmd));
+    let refs: Vec<&str> = full.iter().map(|s| s.as_str()).collect();
+    host_run(&refs)
+}
+
+/// 执行任意 `adb <args>` 命令（不经 shell: 协议，直接调 adb 可执行文件），
+/// 返回合并后的标准输出与标准错误。适合需要完整 adb 能力的场景，
+/// 如 install / pull / push / logcat -d / am start 等。
+pub fn host_run(args: &[&str]) -> Result<String, AdbError> {
+    use std::process::Command;
+    let adb_exe = adb_path();
+    let out = Command::new(&adb_exe)
+        .args(args)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .map_err(|e| AdbError::Io(format!("执行 adb 失败: {e}（adb 是否在 PATH 中？）")))?;
+    let mut text = String::new();
+    if !out.stdout.is_empty() {
+        text.push_str(&String::from_utf8_lossy(&out.stdout));
+    }
+    if !out.stderr.is_empty() {
+        if !text.is_empty() {
+            text.push('\n');
+        }
+        text.push_str(&String::from_utf8_lossy(&out.stderr));
+    }
+    if !out.status.success() && text.trim().is_empty() {
+        text = format!("adb 退出码: {:?}", out.status.code());
+    }
+    Ok(text)
+}
+
 fn shell_cmd(serial: &str, cmd: &str, host: &str, port: u16) -> Result<String, AdbError> {
     let mut s = connect(host, port)?;
     send_req(&mut s, &format!("host:transport:{serial}"))?;
@@ -431,6 +527,85 @@ pub fn open_adb_terminal() -> Result<(), String> {
     open_terminal_interactive(adb_dir.as_deref())
 }
 
+// ========== 二次 fork + pause：单条命令 / 交互式命令 ==========
+//
+// 目标：无论单条还是交互式，都直接调用 adb 二进制、不往前面拼 `shell`，
+// 并且用“二次 fork”确保 adb 退出后输出仍可见：
+//   第一次：GUI 打开一个新终端，在其中启动本程序自身并带 `__pause_run` 参数——
+//           这个自身进程就是“拥有 pause 功能的简单程序”。
+//   第二次：该 pause 程序再 fork/exec 真正的 adb 二进制（继承终端 stdio）。
+//   adb 退出后，pause 程序 pause 住等待回车，窗口不关闭，输出得以保留。
+// “直接打开手机终端”功能不走这条路，不 pause（见 open_adb_terminal）。
+
+/// 对单个参数做 POSIX shell 转义，便于拼进 `sh -c` 的命令串。
+fn shell_quote(s: &str) -> String {
+    if !s.is_empty()
+        && s.chars().all(|c| {
+            c.is_ascii_alphanumeric()
+                || matches!(c, '-' | '_' | '.' | '/' | ':' | '=' | '@' | '+')
+        })
+    {
+        return s.to_string();
+    }
+    format!("'{}'", s.replace('\'', "'\\''"))
+}
+
+/// 拼出 pause-wrapper 命令串：`<andkit_exe> __pause_run <adb> <args...>`。
+#[cfg(windows)]
+fn ps_quote(s: &str) -> String {
+    "'" + &s.replace(''', "''") + "'"
+}
+
+fn pause_runner_command(adb: &str, args: &[String]) -> Result<String, String> {
+    let exe = std::env::current_exe()
+        .map_err(|e| format!("获取当前程序路径失败: {e}"))?;
+    #[cfg(windows)]
+    {
+        // PowerShell：用调用运算符 & 执行，参数按 PowerShell 单引号规则转义
+        let mut parts = Vec::with_capacity(args.len() + 2);
+        parts.push(ps_quote(&exe.to_string_lossy()));
+        parts.push("__pause_run".to_string());
+        parts.push(ps_quote(adb));
+        for a in args {
+            parts.push(ps_quote(a));
+        }
+        Ok(format!("& {}", parts.join(" ")))
+    }
+    #[cfg(not(windows))]
+    {
+        let mut parts = Vec::with_capacity(args.len() + 2);
+        parts.push(shell_quote(&exe.to_string_lossy()));
+        parts.push("__pause_run".to_string());
+        parts.push(shell_quote(adb));
+        for a in args {
+            parts.push(shell_quote(a));
+        }
+        Ok(parts.join(" "))
+    }
+}
+
+/// 单条命令：在新终端里执行 `adb -s <serial> <cmd...>`，adb 退出后 pause 保留输出。
+pub fn run_command_paused(serial: &str, cmd: &str) -> Result<(), String> {
+    let adb = adb_path();
+    let mut args = vec!["-s".to_string(), serial.to_string()];
+    args.extend(split_command_line(cmd));
+    if args.len() <= 2 {
+        return Err("请输入要执行的 adb 命令".into());
+    }
+    let runner = pause_runner_command(&adb, &args)?;
+    let adb_dir = bundled_adb_dir();
+    open_terminal_run(adb_dir.as_deref(), &runner)
+}
+
+/// 交互式命令：在新终端里执行 `adb -s <serial>`（不拼 shell），退出后 pause 保留输出。
+pub fn run_interactive_paused(serial: &str) -> Result<(), String> {
+    let adb = adb_path();
+    let args = vec!["-s".to_string(), serial.to_string()];
+    let runner = pause_runner_command(&adb, &args)?;
+    let adb_dir = bundled_adb_dir();
+    open_terminal_run(adb_dir.as_deref(), &runner)
+}
+
 pub fn open_shell_terminal(serial: &str) -> Result<(), String> {
     let adb_dir = bundled_adb_dir();
     let shell_cmd = format!("adb -s {serial} shell");
@@ -451,7 +626,10 @@ fn open_terminal_run(
         "x-terminal-emulator",
         "xterm",
     ] {
-        let args = term_run_args(t, shell_cmd);
+        let args = match term_run_args(t, shell_cmd) {
+            Some(a) => a,
+            None => continue,
+        };
         if try_spawn_env(t, &args, path_prepend).map_err(|e| format!("{t}: {e}"))? {
             return Ok(());
         }
@@ -460,16 +638,20 @@ fn open_terminal_run(
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn term_run_args(term: &str, shell_cmd: &str) -> Vec<String> {
+fn term_run_args(term: &str, shell_cmd: &str) -> Option<Vec<String>> {
+    let sh = |a: Vec<&str>| Some(a.iter().map(|x| x.to_string()).chain([shell_cmd.into()]).collect());
     match term {
-        "gnome-terminal" | "kgx" => {
-            vec!["--".into(), "sh".into(), "-c".into(), shell_cmd.into()]
-        }
-        "konsole" | "xterm" | "x-terminal-emulator" => {
-            vec!["-e".into(), "sh".into(), "-c".into(), shell_cmd.into()]
-        }
-        "xfce4-terminal" => vec!["-x".into(), "sh".into(), "-c".into(), shell_cmd.into()],
-        _ => vec![],
+        // xdg-terminal-exec 约定：-e <程序> <参数...>
+        "xdg-terminal-exec" => sh(vec!["-e", "sh", "-c"]),
+        // 新版 gnome-terminal 只接受 --command/-e 之一；-- 仅旧版支持，这里用 --command 最通用
+        "gnome-terminal" => Some(vec![
+            "--command".into(),
+            format!("sh -c {}", shell_quote(shell_cmd)),
+        ]),
+        "kgx" => sh(vec!["--", "sh", "-c"]),
+        "konsole" | "xterm" | "x-terminal-emulator" => sh(vec!["-e", "sh", "-c"]),
+        "xfce4-terminal" => sh(vec!["-x", "sh", "-c"]),
+        _ => None,
     }
 }
 
@@ -500,7 +682,8 @@ fn open_terminal_run(
     path_prepend: Option<&std::path::Path>,
     shell_cmd: &str,
 ) -> Result<(), String> {
-    let script = format!("tell application \"Terminal\" to do script \"{shell_cmd}\"");
+    let escaped = shell_cmd.replace('\\', "\\\\").replace('"', "\\\"");
+    let script = format!("tell application \"Terminal\" to do script \"{escaped}\"");
     if try_spawn_env("osascript", &["-e".into(), script], path_prepend)
         .map_err(|e| format!("osascript: {e}"))?
     {

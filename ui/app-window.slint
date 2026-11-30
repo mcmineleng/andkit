@@ -66,6 +66,7 @@ export component AppWindow inherits Window {
     callback install-apk();
     callback run-shell();
     callback toggle-shell(bool);
+    callback start-shell();
     callback open-terminal();
     callback pair-requested(string, string);
     callback connect-requested(string);
@@ -298,6 +299,7 @@ export component AppWindow inherits Window {
                         VerticalLayout {
                             padding: 20px;
                             spacing: 14px;
+                            // 模式切换：单条命令 / 交互式 / 系统终端
                             HorizontalLayout {
                                 spacing: 8px;
                                 Button {
@@ -316,14 +318,24 @@ export component AppWindow inherits Window {
                                     clicked => { root.open-terminal(); }
                                 }
                             }
+
+                            // 单条命令：直接调 adb 二进制执行 `adb -s <设备> <命令>`，不拼 shell
                             if !root.shell-interactive : VerticalLayout {
-                                spacing: 12px;
+                                spacing: 10px;
+                                Text {
+                                    text: "直接调用 adb 执行（不拼 shell）。命令会在新终端窗口中运行，adb 退出后窗口停留、输出可见。";
+                                    color: Palette.foreground;
+                                    opacity: 0.7;
+                                    font-size: 12px;
+                                    wrap: word-wrap;
+                                }
                                 HorizontalLayout {
                                     spacing: 10px;
                                     LineEdit {
                                         text <=> root.shell-cmd;
-                                        placeholder-text: "输入 adb shell 命令";
+                                        placeholder-text: "输入 adb 命令，如：shell ls /data、devices、logcat -d";
                                         horizontal-stretch: 1;
+                                        accepted => { root.run-shell(); }
                                     }
                                     Button {
                                         text: "执行";
@@ -333,20 +345,24 @@ export component AppWindow inherits Window {
                                         clicked => { root.run-shell(); }
                                     }
                                 }
-                                if root.shell-out != "" : Rectangle {
-                                    background: #1e1e1e;
-                                    border-radius: StyleMetrics.layout-padding;
-                                    ScrollView {
-                                        VerticalLayout {
-                                            padding: 16px;
-                                            Text {
-                                                text: root.shell-out;
-                                                color: #d4d4d4;
-                                                font-size: 13px;
-                                                wrap: word-wrap;
-                                            }
-                                        }
-                                    }
+                            }
+
+                            // 交互式：在新终端里打开 `adb -s <设备>`（不拼 shell），退出后窗口停留
+                            if root.shell-interactive : VerticalLayout {
+                                spacing: 10px;
+                                Text {
+                                    text: "在新终端窗口中直接打开 adb（不拼 shell），可交互输入 adb 命令；退出后窗口停留、输出可见。";
+                                    color: Palette.foreground;
+                                    opacity: 0.7;
+                                    font-size: 12px;
+                                    wrap: word-wrap;
+                                }
+                                Button {
+                                    text: "启动会话";
+                                    primary: true;
+                                    width: 120px;
+                                    enabled: root.selected-device != "未选择设备";
+                                    clicked => { root.start-shell(); }
                                 }
                             }
                         }

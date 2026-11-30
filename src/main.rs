@@ -3,6 +3,13 @@ mod adb;
 slint::include_modules!();
 
 fn main() -> Result<(), slint::PlatformError> {
+    // 二次 fork 中的“pause 程序”入口：由终端带 `__pause_run` 拉起本程序自身，
+    // 再由它 fork/exec 真正的 adb 二进制，adb 退出后 pause 住以保留输出。
+    // 命中该分支时只做“跑命令 + pause”，不启动 GUI。
+    if std::env::args().nth(1).as_deref() == Some("__pause_run") {
+        return run_pause_wrapper();
+    }
+
     let ui = AppWindow::new()?;
     let mut app_state = AppState::default();
     app_state.refresh_devices();
@@ -110,23 +117,47 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     });
 
-    // Shell 切换
+    // Shell 模式切换（单条命令 / 交互式）
     let ui_weak = ui.as_weak();
     ui.on_toggle_shell(move |interactive| {
         ui_weak.unwrap().set_shell_interactive(interactive);
     });
 
-    // 执行 Shell（单条命令）
+    // 执行单条命令：二次 fork + pause，在新终端里跑 `adb -s <serial> <cmd>`，不拼 shell。
+    // adb 退出后终端 pause 住，输出仍可见。
     let ui_weak = ui.as_weak();
     ui.on_run_shell(move || {
         let ui = ui_weak.unwrap();
         let display = ui.get_selected_device().to_string();
         let sn = extract_sn(&display);
         let cmd = ui.get_shell_cmd().to_string();
-        if !sn.is_empty() && !cmd.is_empty() {
-            let out = adb::shell_run(&sn, &cmd).unwrap_or_else(|e| format!("错误: {e}"));
-            ui.set_shell_out(out.into());
-            ui.set_status_text("命令执行完成".into());
+        if sn.is_empty() {
+            ui.set_status_text("请先选择设备".into());
+            return;
+        }
+        if cmd.trim().is_empty() {
+            ui.set_status_text("请输入要执行的 adb 命令".into());
+            return;
+        }
+        match adb::run_command_paused(&sn, cmd.trim()) {
+            Ok(()) => ui.set_status_text("已在新终端执行单条命令".into()),
+            Err(e) => ui.set_status_text(format!("执行失败: {e}").into()),
+        }
+    });
+
+    // 启动交互式命令：二次 fork + pause，在新终端里跑 `adb -s <serial>`，不拼 shell。
+    let ui_weak = ui.as_weak();
+    ui.on_start_shell(move || {
+        let ui = ui_weak.unwrap();
+        let display = ui.get_selected_device().to_string();
+        let sn = extract_sn(&display);
+        if sn.is_empty() {
+            ui.set_status_text("请先选择设备".into());
+            return;
+        }
+        match adb::run_interactive_paused(&sn) {
+            Ok(()) => ui.set_status_text("已在新终端启动交互式 adb".into()),
+            Err(e) => ui.set_status_text(format!("启动失败: {e}").into()),
         }
     });
 
@@ -137,16 +168,11 @@ fn main() -> Result<(), slint::PlatformError> {
         let display = ui.get_selected_device().to_string();
         let sn = extract_sn(&display);
         if sn.is_empty() { return; }
-        if ui.get_shell_interactive() {
-            match adb::open_shell_terminal(&sn) {
-                Ok(()) => ui.set_status_text("已在系统终端打开 adb shell".into()),
-                Err(e) => ui.set_status_text(format!("打开终端失败: {e}").into()),
-            }
-        } else {
-            match adb::open_adb_terminal() {
-                Ok(()) => ui.set_status_text("已打开 ADB 终端".into()),
-                Err(e) => ui.set_status_text(format!("打开终端失败: {e}").into()),
-            }
+        // 交互式与系统终端都直接开 adb 环境（不往前面拼 shell），
+        // 用户在终端里自行输入完整 adb 命令，获得最大自由度
+        match adb::open_adb_terminal() {
+            Ok(()) => ui.set_status_text("已在系统终端打开 adb 环境（可直接输入 adb 命令）".into()),
+            Err(e) => ui.set_status_text(format!("打开终端失败: {e}").into()),
         }
     });
 
@@ -241,6 +267,31 @@ fn main() -> Result<(), slint::PlatformError> {
     });
 
     ui.run()
+}
+
+/// `__pause_run` 子命令主体：本函数所在的进程即“拥有 pause 功能的简单程序”。
+/// 它 fork/exec 出真正的 adb 二进制（继承当前终端的 stdio），等 adb 退出后
+/// pause 住等待回车，从而保证 adb 退出后其输出仍停留在终端里可见。
+fn run_pause_wrapper() -> Result<(), slint::PlatformError> {
+    use std::io::Read as _;
+
+    let args: Vec<String> = std::env::args().skip(2).collect();
+    if args.is_empty() {
+        eprintln!("__pause_run: 缺少要执行的程序");
+        std::process::exit(1);
+    }
+    let prog = args[0].clone();
+    let rest = &args[1..];
+
+    let status = std::process::Command::new(&prog).args(rest).status();
+    println!();
+    match status {
+        Ok(s) => println!("--- adb 已退出（{s}），按回车键关闭窗口 ---"),
+        Err(e) => println!("--- 执行失败：{e}，按回车键关闭窗口 ---"),
+    }
+    // pause：阻塞读取一个字节（回车），保持窗口不关闭
+    let _ = std::io::stdin().read_exact(&mut [0u8; 1]);
+    Ok(())
 }
 
 fn extract_sn(display: &str) -> String {
