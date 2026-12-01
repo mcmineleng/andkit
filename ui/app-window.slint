@@ -52,8 +52,8 @@ export component AppWindow inherits Window {
     // 侧边栏折叠状态（汉堡菜单控制）
     in-out property <bool> sidebar-collapsed: false;
     // Fluent 圆角令牌：卡片/弹窗/终端框用 Overlay 级大圆角，导航项用小圆角
-    property <length> r-overlay: 12px;
-    property <length> r-nav: 8px;
+    property <length> r-overlay: 15px;
+    property <length> r-nav: 10px;
 
     // 导航项模型（图标用 Segoe Fluent Icons 码点，Win32/Fluent 官方图标字体）
     property <[NavItem]> nav-model: [
@@ -101,6 +101,7 @@ export component AppWindow inherits Window {
                 // 选设备 ComboBox：不再套自定义外框，直接用 Fluent 原生边框
                 ComboBox {
                     width: 300px;
+                    height: 28px;
                     model: root.device-display-names;
                     current-value: root.selected-device;
                     selected(value) => { root.device-selected(value); }
@@ -134,9 +135,12 @@ export component AppWindow inherits Window {
 
         HorizontalLayout {
             // ===== 侧边栏（可折叠，用 Fluent ListView 渲染导航项） =====
-            if !root.sidebar-collapsed : Rectangle {
-                width: 230px;
+            Rectangle {
+                width: root.sidebar-collapsed ? 0px : 230px;
+                clip: true;
                 background: Palette.alternate-background;
+                // 折叠/展开宽度过渡动画
+                animate width { duration: 220ms; easing: ease-out; }
 
                 Rectangle {
                     x: parent.width - 1px;
@@ -165,21 +169,26 @@ export component AppWindow inherits Window {
                     nav-list := ListView {
                         vertical-stretch: 1;
                         for item in root.nav-model : Rectangle {
-                            height: 40px;
+                            height: 34px;
                             border-radius: root.r-nav;
                             // 选中/悬停背景：一层极淡中性灰（SubtleFillColor），不是整块强调色
                             background: root.current-page == item.index
                                 ? Palette.alternate-background.darker(0.04)   // SubtleFillColorSecondary：选中
                                 : (ta.has-hover ? Palette.alternate-background.darker(0.02) : transparent); // SubtleFillColorTertiary：悬停
+                            // 背景色过渡动画（Fluent 的 SubtleFill 过渡 ~150ms）
+                            animate background { duration: 150ms; easing: ease-out; }
 
-                            // 左侧强调色竖条 SelectionIndicator（仅选中时显示，3px 圆角）
+                            // 左侧强调色竖条 SelectionIndicator（仅选中时显示，带高度/透明度动画）
                             if root.current-page == item.index : Rectangle {
                                 x: 4px;
-                                y: (parent.height - 16px) / 2;
+                                y: (parent.height - sel-h) / 2;
                                 width: 3px;
-                                height: 16px;
+                                height: sel-h;
                                 border-radius: 2px;
                                 background: Palette.accent-background;
+                                property <length> sel-h: 0px;
+                                init => { sel-h = 16px; }
+                                animate sel-h { duration: 180ms; easing: ease-out; }
                             }
 
                             HorizontalLayout {
@@ -187,13 +196,14 @@ export component AppWindow inherits Window {
                                 padding-right: 12px;
                                 spacing: 12px;
                                 cross-axis-alignment: center;
-                                // 图标（Segoe Fluent Icons），选中时变强调色
+                                // 图标（Segoe Fluent Icons），选中时变强调色、带颜色过渡
                                 Text {
                                     text: item.icon;
                                     font-family: "Segoe Fluent Icons";
                                     font-size: 16px;
                                     color: root.current-page == item.index ? Palette.accent-background : Palette.foreground;
                                     vertical-alignment: center;
+                                    animate color { duration: 150ms; easing: ease-out; }
                                 }
                                 Text {
                                     text: item.title;
@@ -202,6 +212,7 @@ export component AppWindow inherits Window {
                                     font-weight: root.current-page == item.index ? 600 : 400;
                                     vertical-alignment: center;
                                     horizontal-stretch: 1;
+                                    animate color { duration: 150ms; easing: ease-out; }
                                 }
                             }
 
