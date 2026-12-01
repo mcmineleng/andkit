@@ -4,6 +4,7 @@ import { Button, LineEdit, ScrollView, ComboBox, ProgressIndicator, ListView, Pa
 struct NavItem {
     index: int,
     title: string,
+    icon: string,
 }
 
 export component AppWindow inherits Window {
@@ -51,12 +52,12 @@ export component AppWindow inherits Window {
     // 侧边栏折叠状态（汉堡菜单控制）
     in-out property <bool> sidebar-collapsed: false;
 
-    // 导航项模型
+    // 导航项模型（图标用 Segoe Fluent Icons 码点，Win32/Fluent 官方图标字体）
     property <[NavItem]> nav-model: [
-        { index: 0, title: "设备信息" },
-        { index: 1, title: "安装 APK" },
-        { index: 2, title: "Shell" },
-        { index: 3, title: "手机终端" },
+        { index: 0, title: "设备信息", icon: "\u{E977}" },
+        { index: 1, title: "安装 APK", icon: "\u{E950}" },
+        { index: 2, title: "Shell",    icon: "\u{E756}" },
+        { index: 3, title: "手机终端", icon: "\u{E8EA}" },
     ];
 
     callback select-page(int);
@@ -157,24 +158,50 @@ export component AppWindow inherits Window {
                         }
                     }
 
-                    // 导航列表：用真正的 ListView 控件，获得 Fluent 选中高亮与悬停
+                    // 导航列表：对齐 WinUI3 NavigationView（Left 模式）选中项规范
                     nav-list := ListView {
                         vertical-stretch: 1;
                         for item in root.nav-model : Rectangle {
-                            height: 42px;
-                            border-radius: StyleMetrics.layout-padding;
-                            // 选中态用 Fluent 主题色，悬停态用淡色
-                            background: ta.has-hover
-                                ? (root.current-page == item.index ? Palette.accent-background.darker(0.1) : Palette.alternate-background.darker(0.05))
-                                : (root.current-page == item.index ? Palette.accent-background : transparent);
-                            Text {
-                                text: item.title;
-                                color: root.current-page == item.index ? Palette.accent-foreground : Palette.foreground;
-                                font-size: 14px;
-                                font-weight: root.current-page == item.index ? 600 : 400;
-                                vertical-alignment: center;
-                                x: 14px;
+                            height: 40px;
+                            border-radius: 4px;
+                            // 选中/悬停背景：一层极淡中性灰（SubtleFillColor），不是整块强调色
+                            background: root.current-page == item.index
+                                ? Palette.alternate-background.darker(0.04)   // SubtleFillColorSecondary：选中
+                                : (ta.has-hover ? Palette.alternate-background.darker(0.02) : transparent); // SubtleFillColorTertiary：悬停
+
+                            // 左侧强调色竖条 SelectionIndicator（仅选中时显示，3px 圆角）
+                            if root.current-page == item.index : Rectangle {
+                                x: 4px;
+                                y: (parent.height - 16px) / 2;
+                                width: 3px;
+                                height: 16px;
+                                border-radius: 1.5px;
+                                background: Palette.accent-background;
                             }
+
+                            HorizontalLayout {
+                                padding-left: 16px;
+                                padding-right: 12px;
+                                spacing: 12px;
+                                cross-axis-alignment: center;
+                                // 图标（Segoe Fluent Icons），选中时变强调色
+                                Text {
+                                    text: item.icon;
+                                    font-family: "Segoe Fluent Icons";
+                                    font-size: 16px;
+                                    color: root.current-page == item.index ? Palette.accent-background : Palette.foreground;
+                                    vertical-alignment: center;
+                                }
+                                Text {
+                                    text: item.title;
+                                    font-size: 14px;
+                                    color: root.current-page == item.index ? Palette.accent-background : Palette.foreground;
+                                    font-weight: root.current-page == item.index ? 600 : 400;
+                                    vertical-alignment: center;
+                                    horizontal-stretch: 1;
+                                }
+                            }
+
                             ta := TouchArea {
                                 clicked => { root.select-page(item.index); }
                             }
