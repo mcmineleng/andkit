@@ -51,6 +51,9 @@ export component AppWindow inherits Window {
 
     // 侧边栏折叠状态（汉堡菜单控制）
     in-out property <bool> sidebar-collapsed: false;
+    // Fluent 圆角令牌：卡片/弹窗/终端框用 Overlay 级大圆角，导航项用小圆角
+    property <length> r-overlay: 12px;
+    property <length> r-nav: 8px;
 
     // 导航项模型（图标用 Segoe Fluent Icons 码点，Win32/Fluent 官方图标字体）
     property <[NavItem]> nav-model: [
