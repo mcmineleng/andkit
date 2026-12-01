@@ -163,7 +163,7 @@ export component AppWindow inherits Window {
                         vertical-stretch: 1;
                         for item in root.nav-model : Rectangle {
                             height: 40px;
-                            border-radius: 4px;
+                            border-radius: root.r-nav;
                             // 选中/悬停背景：一层极淡中性灰（SubtleFillColor），不是整块强调色
                             background: root.current-page == item.index
                                 ? Palette.alternate-background.darker(0.04)   // SubtleFillColorSecondary：选中
@@ -175,7 +175,7 @@ export component AppWindow inherits Window {
                                 y: (parent.height - 16px) / 2;
                                 width: 3px;
                                 height: 16px;
-                                border-radius: 1.5px;
+                                border-radius: 2px;
                                 background: Palette.accent-background;
                             }
 
@@ -237,7 +237,7 @@ export component AppWindow inherits Window {
                     spacing: 16px;
                     if root.has-info : Rectangle {
                         background: Palette.background;
-                        border-radius: StyleMetrics.layout-padding;
+                        border-radius: root.r-overlay;
                         border-width: 1px;
                         border-color: Palette.border;
                         VerticalLayout {
@@ -263,7 +263,7 @@ export component AppWindow inherits Window {
                     spacing: 16px;
                     Rectangle {
                         background: Palette.background;
-                        border-radius: StyleMetrics.layout-padding;
+                        border-radius: root.r-overlay;
                         border-width: 1px;
                         border-color: Palette.border;
                         VerticalLayout {
@@ -302,7 +302,7 @@ export component AppWindow inherits Window {
                     }
                     if root.install-log != "" : Rectangle {
                         background: #1e1e1e;
-                        border-radius: StyleMetrics.layout-padding;
+                        border-radius: root.r-overlay;
                         ScrollView {
                             VerticalLayout {
                                 padding: 16px;
@@ -321,7 +321,7 @@ export component AppWindow inherits Window {
                     spacing: 16px;
                     Rectangle {
                         background: Palette.background;
-                        border-radius: StyleMetrics.layout-padding;
+                        border-radius: root.r-overlay;
                         border-width: 1px;
                         border-color: Palette.border;
                         VerticalLayout {
@@ -377,7 +377,7 @@ export component AppWindow inherits Window {
                                 // 内置输出文本框（只读）
                                 Rectangle {
                                     background: #1e1e1e;
-                                    border-radius: StyleMetrics.layout-padding;
+                                    border-radius: root.r-overlay;
                                     min-height: 200px;
                                     vertical-stretch: 1;
                                     ScrollView {
@@ -427,7 +427,7 @@ export component AppWindow inherits Window {
 
                 if root.current-page == 3 : Rectangle {
                     background: Palette.background;
-                    border-radius: StyleMetrics.layout-padding;
+                    border-radius: root.r-overlay;
                     border-width: 1px;
                     border-color: Palette.border;
                     VerticalLayout {
@@ -477,7 +477,7 @@ export component AppWindow inherits Window {
 
         Rectangle {
             background: Palette.background;
-            border-radius: StyleMetrics.layout-padding;
+            border-radius: root.r-overlay;
             border-width: 1px;
             border-color: Palette.border;
 
@@ -530,7 +530,7 @@ export component AppWindow inherits Window {
 
         Rectangle {
             background: Palette.background;
-            border-radius: StyleMetrics.layout-padding;
+            border-radius: root.r-overlay;
             border-width: 1px;
             border-color: Palette.border;
 
