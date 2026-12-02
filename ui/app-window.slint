@@ -12,13 +12,14 @@ struct NavItem {
 component FluentButton inherits Rectangle {
     in property <string> text;
     in property <bool> primary: false;      // true=AccentButtonStyle, false=DefaultButtonStyle
-    in property <length> btn-width;
-    in property <bool> fill-width: false;
+    in property <length> btn-width;         // >0 时固定宽度；为 0（默认）时交由父布局决定（如 VerticalLayout 中自动铺满）
     in property <length> btn-height: 32px;
     in property <bool> enabled: true;
     callback clicked;
 
-    width: root.fill-width ? 100% : root.btn-width;
+    // 不绑定 width，交给布局：固定宽度用 preferred/min 约束锁定；不设 btn-width 时由父布局拉伸铺满
+    preferred-width: root.btn-width;
+    min-width: root.btn-width;
     height: root.btn-height;
     border-radius: 4px;
     border-width: 1px;
@@ -288,7 +289,6 @@ export component AppWindow inherits Window {
                     }
 
                     FluentButton {
-                        fill-width: true;
                         btn-height: 32px;
                         text: "刷新设备";
                         clicked => { root.refresh-devices(); }
