@@ -583,4 +583,16 @@ export component AppWindow inherits Window {
             }
         }
     }
+
+    // ===== 弹窗触发桥接：PopupWindow 只能靠 .show() 打开，光设 bool 不会弹 =====
+    changed pair-popup-open => {
+        if (root.pair-popup-open) {
+            pair-popup.show();
+        }
+    }
+    changed connect-popup-open => {
+        if (root.connect-popup-open) {
+            connect-popup.show();
+        }
+    }
 }
