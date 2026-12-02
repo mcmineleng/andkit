@@ -233,7 +233,7 @@ export component AppWindow inherits Window {
                             border-radius: 2px;
                             background: Palette.accent-background;
                             property <length> sel-h: 0px;
-                            init => { sel-h: 16px; }
+                            init => { self.sel-h = 16px; }
                             animate sel-h { duration: 200ms; easing: cubic-bezier(0, 0, 0, 1); }
                         }
 
