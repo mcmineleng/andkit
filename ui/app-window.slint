@@ -13,11 +13,12 @@ component FluentButton inherits Rectangle {
     in property <string> text;
     in property <bool> primary: false;      // true=AccentButtonStyle, false=DefaultButtonStyle
     in property <length> btn-width;
+    in property <bool> fill-width: false;
     in property <length> btn-height: 32px;
     in property <bool> enabled: true;
     callback clicked;
 
-    width: root.btn-width;
+    width: root.fill-width ? 100% : root.btn-width;
     height: root.btn-height;
     border-radius: 4px;
     border-width: 1px;
@@ -26,10 +27,10 @@ component FluentButton inherits Rectangle {
         ? Palette.control-background.darker(0.03)
         : root.primary
             ? (ta.pressed ? Palette.accent-background.darker(0.14)
-               : ta.has-hover ? Palette.accent-background.lighter(0.08)
+               : ta.has-hover ? Palette.accent-background.brighter(0.08)
                : Palette.accent-background)
             : (ta.pressed ? Palette.control-background.darker(0.08)
-               : ta.has-hover ? Palette.control-background.lighter(0.05)
+               : ta.has-hover ? Palette.control-background.brighter(0.05)
                : Palette.control-background);
     border-color: !root.enabled
         ? Palette.border
@@ -49,7 +50,7 @@ component FluentButton inherits Rectangle {
     Text {
         text: root.text;
         color: !root.enabled
-            ? Palette.foreground.opacity(0.4)
+            ? #8a8a8a
             : root.primary ? Palette.accent-foreground : Palette.control-foreground;
         font-size: 14px;
         horizontal-alignment: center;
@@ -287,7 +288,7 @@ export component AppWindow inherits Window {
                     }
 
                     FluentButton {
-                        btn-width: 100%;
+                        fill-width: true;
                         btn-height: 32px;
                         text: "刷新设备";
                         clicked => { root.refresh-devices(); }
