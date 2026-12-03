@@ -1,14 +1,35 @@
 import { Button, LineEdit, ScrollView, ComboBox, ProgressIndicator, ListView, Palette, StyleMetrics } from "std-widgets.slint";
 
-// 侧边栏导航项的数据（icon 用 Segoe Fluent Icons 码点，描边/实心配对）
+// 侧边栏导航项（图标改为矢量自绘，不再依赖 Segoe 字体）
 struct NavItem {
     index: int,
     title: string,
     icon: string,
 }
 
+// ===== 矢量图标（Slint Path 自绘，16 viewBox 缩放到 24；零字体依赖，跨平台不豆腐块）=====
+component NavIcon inherits Rectangle {
+    in property <string> name;
+    in property <color> color: Palette.foreground;
+    width: 24px;
+    height: 24px;
+
+    Path {
+        width: 24px;
+        height: 24px;
+        fill: root.color;
+        fill-rule: nonzero;
+        commands: root.name == "menu" ? "M2 4h12v1.6H2z M2 7.2h12v1.6H2z M2 10.4h12v1.6H2z"
+                : root.name == "info" ? "M8 1a7 7 0 100 14A7 7 0 008 1zm0 1.6A5.4 5.4 0 1013.4 8 5.4 5.4 0 008 2.6zM7.2 5.2h1.6V6H7.2zm0 1.6h1.6v4.8H7.2z"
+                : root.name == "install" ? "M8 1.6v6.9l2.3-2.3 1.1 1.1L8 11.4 4.6 8l1.1-1.1L8 9.2V1.6z M2.5 12.5h11V14h-11z"
+                : root.name == "shell" ? "M2.5 3.2h11A1.5 1.5 0 0115 4.7v6.6a1.5 1.5 0 01-1.5 1.5h-11A1.5 1.5 0 011 11.3V4.7A1.5 1.5 0 012.5 3.2zm0 1.5v6.6h11V4.7z M4 6.4h3.2v1.5H4z M4 9h5.5v1.5H4z"
+                : root.name == "phone" ? "M4.5 1.6h7A1.5 1.5 0 0113 3.1v9.8a1.5 1.5 0 01-1.5 1.5h-7A1.5 1.5 0 013 12.9V3.1a1.5 1.5 0 011.5-1.5zm0 1.5v9.8h7V3.1z M6.5 11.6h3v1.1h-3z"
+                : root.name == "chevron-down" ? "M8 10.2L3.8 6l1.1-1.1L8 8l3.1-3.1L12.2 6z"
+                : "M8 1a7 7 0 100 14A7 7 0 008 1z";
+    }
+}
+
 // ===== Fluent 按钮（WinUI3 DefaultButtonStyle / AccentButtonStyle）=====
-// 4px 圆角 + 1px 发丝边框 + 底部抬高边(elevation edge)；按下抬高边消失、按钮压平。
 component FluentButton inherits Rectangle {
     in property <string> text;
     in property <bool> primary: false;
@@ -64,7 +85,7 @@ component FluentButton inherits Rectangle {
     }
 }
 
-// ===== 卡片（WinUI3 LayerFillColorDefault + 1px 描边，半透明分层）=====
+// ===== 卡片（WinUI3 LayerFillColorDefault + 极淡描边，半透明分层）=====
 component Card inherits Rectangle {
     in property <length> pad: 20px;
     in property <length> gap: 14px;
@@ -125,15 +146,17 @@ export component AppWindow inherits Window {
     // Fluent 圆角令牌：ControlCornerRadius=4 / OverlayCornerRadius=8
     property <length> r-control: 4px;
     property <length> r-overlay: 8px;
+    // 极淡分隔线：Fluent 的分界几乎不可见，用一层很轻的中性叠加
+    property <color> divider-color: Palette.control-background.brighter(0.06);
 
     property <float> page-opacity: 1.0;
 
-    // 导航项：icon 描边态，选中加粗变色（Segoe Fluent Icons）
+    // 导航项：矢量图标（menu 仅占位，实际用 NavIcon 按 title 映射）
     property <[NavItem]> nav-model: [
-        { index: 0, title: "设备信息", icon: "\u{E946}" },
-        { index: 1, title: "安装 APK", icon: "\u{E896}" },
-        { index: 2, title: "Shell",    icon: "\u{E756}" },
-        { index: 3, title: "手机终端", icon: "\u{E8EA}" },
+        { index: 0, title: "设备信息", icon: "info" },
+        { index: 1, title: "安装 APK", icon: "install" },
+        { index: 2, title: "Shell",    icon: "shell" },
+        { index: 3, title: "手机终端", icon: "phone" },
     ];
 
     callback select-page(int);
@@ -163,18 +186,19 @@ export component AppWindow inherits Window {
     // ===== 外壳：左侧 NavigationView 通栏 + 右侧内容区（无独立顶栏）=====
     HorizontalLayout {
         // ===== 左侧导航窗格（WinUI3 NavigationView Left，通栏顶到底）=====
+        // 折叠不消失：收成 56px 紧凑图标 rail（保留图标），展开 244px。
         pane := Rectangle {
-            width: root.sidebar-collapsed ? 0px : 244px;
+            width: root.sidebar-collapsed ? 56px : 244px;
             clip: true;
             background: Palette.alternate-background;
             animate width { duration: 250ms; easing: cubic-bezier(0, 0, 0, 1); }
 
-            // 右侧分隔线
+            // 右侧分隔线（极淡，Fluent 分界几乎不可见）
             Rectangle {
                 x: parent.width - 1px;
                 width: 1px;
                 height: parent.height;
-                background: Palette.border;
+                background: root.divider-color;
             }
 
             VerticalLayout {
@@ -184,9 +208,9 @@ export component AppWindow inherits Window {
                 padding-right: 12px;
                 spacing: 4px;
 
-                // 品牌区：应用图标方块 + 名称（Win11 设置风格）
+                // 品牌区：应用图标方块 + 名称（折叠后仅留图标，文字被 clip）
                 HorizontalLayout {
-                    height: 40px;
+                    height: 32px;
                     padding-left: 4px;
                     spacing: 12px;
                     cross-axis-alignment: center;
@@ -195,13 +219,9 @@ export component AppWindow inherits Window {
                         height: 24px;
                         border-radius: 6px;
                         background: Palette.accent-background;
-                        Text {
-                            text: "\u{E8CC}";   // 手机字形作为 app 徽标
-                            font-family: "Segoe Fluent Icons";
-                            font-size: 14px;
+                        NavIcon {
+                            name: "phone";
                             color: Palette.accent-foreground;
-                            horizontal-alignment: center;
-                            vertical-alignment: center;
                         }
                     }
                     Text {
@@ -216,7 +236,7 @@ export component AppWindow inherits Window {
 
                 Rectangle { height: 8px; }
 
-                // 导航列表：选中=淡强调底 + 左侧 3px 竖条 + 加粗变色文字图标
+                // 导航列表：选中=淡中性底 + 左侧 3px 竖条 + 加粗变色文字图标
                 nav-list := ListView {
                     vertical-stretch: 1;
                     for item in root.nav-model : Rectangle {
@@ -245,12 +265,9 @@ export component AppWindow inherits Window {
                             padding-right: 12px;
                             spacing: 14px;
                             cross-axis-alignment: center;
-                            Text {
-                                text: item.icon;
-                                font-family: "Segoe Fluent Icons";
-                                font-size: 16px;
+                            NavIcon {
+                                name: item.icon;
                                 color: root.current-page == item.index ? Palette.accent-background : Palette.foreground;
-                                vertical-alignment: center;
                                 animate color { duration: 150ms; easing: cubic-bezier(0, 0, 0, 1); }
                             }
                             Text {
@@ -301,18 +318,14 @@ export component AppWindow inherits Window {
                     spacing: 12px;
                     cross-axis-alignment: center;
 
-                    // 汉堡键（折叠时也能露出，GlobalNavButton）
+                    // 汉堡键（WinUI3 导航按钮：矢量三横线 menu，折叠展开同一枚）
                     FluentButton {
                         btn-width: 36px;
                         btn-height: 32px;
                         clicked => { root.sidebar-collapsed = !root.sidebar-collapsed; }
-                        Text {
-                            text: "\u{E700}";
-                            font-family: "Segoe Fluent Icons";
-                            font-size: 15px;
+                        NavIcon {
+                            name: "menu";
                             color: Palette.control-foreground;
-                            horizontal-alignment: center;
-                            vertical-alignment: center;
                         }
                     }
 
@@ -329,7 +342,7 @@ export component AppWindow inherits Window {
                     Rectangle { horizontal-stretch: 1; }
 
                     // 命令栏：设备选择 + 配对 + 添加设备
-                    Text { text: "当前设备"; font-size: 13px; color: Palette.foreground; opacity: 0.7; vertical-alignment: center; }
+                    Text { text: "当前设备"; font-size: 13px; color: #8a8a8a; vertical-alignment: center; }
                     ComboBox {
                         width: 220px;
                         height: 30px;
@@ -442,8 +455,7 @@ export component AppWindow inherits Window {
                             spacing: 10px;
                             Text {
                                 text: "直接调用 adb 执行（不拼 shell），输出显示在下方文本框。";
-                                color: Palette.foreground;
-                                opacity: 0.6;
+                                color: #8a8a8a;
                                 font-size: 12px;
                                 wrap: word-wrap;
                             }
@@ -468,8 +480,7 @@ export component AppWindow inherits Window {
                             spacing: 10px;
                             Text {
                                 text: "在新终端窗口中直接打开 adb（不拼 shell），可交互输入；退出后窗口停留、输出可见。";
-                                color: Palette.foreground;
-                                opacity: 0.6;
+                                color: #8a8a8a;
                                 font-size: 12px;
                                 wrap: word-wrap;
                             }
@@ -527,11 +538,10 @@ export component AppWindow inherits Window {
                     background: Palette.alternate-background;
                     border-radius: root.r-control;
                     border-width: 1px;
-                    border-color: Palette.border;
+                    border-color: root.divider-color;
                     Text {
                         text: root.status-text;
-                        color: Palette.foreground;
-                        opacity: 0.7;
+                        color: #8a8a8a;
                         font-size: 12px;
                         x: 12px;
                         vertical-alignment: center;
@@ -550,7 +560,7 @@ export component AppWindow inherits Window {
             background: Palette.alternate-background;
             border-radius: root.r-overlay;
             border-width: 1px;
-            border-color: Palette.border;
+            border-color: root.divider-color;
             VerticalLayout {
                 padding: 24px;
                 spacing: 12px;
@@ -589,7 +599,7 @@ export component AppWindow inherits Window {
             background: Palette.alternate-background;
             border-radius: root.r-overlay;
             border-width: 1px;
-            border-color: Palette.border;
+            border-color: root.divider-color;
             VerticalLayout {
                 padding: 24px;
                 spacing: 12px;
