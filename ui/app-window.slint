@@ -10,14 +10,14 @@ struct NavItem {
 // ===== 矢量图标（Slint Path 自绘，16 viewBox 缩放到 24；零字体依赖，跨平台不豆腐块）=====
 component NavIcon inherits Rectangle {
     in property <string> name;
-    in property <color> color: Palette.foreground;
+    in property <color> icon-color: Palette.foreground;
     width: 24px;
     height: 24px;
 
     Path {
         width: 24px;
         height: 24px;
-        fill: root.color;
+        fill: root.icon-color;
         fill-rule: nonzero;
         commands: root.name == "menu" ? "M2 4h12v1.6H2z M2 7.2h12v1.6H2z M2 10.4h12v1.6H2z"
                 : root.name == "info" ? "M8 1a7 7 0 100 14A7 7 0 008 1zm0 1.6A5.4 5.4 0 1013.4 8 5.4 5.4 0 008 2.6zM7.2 5.2h1.6V6H7.2zm0 1.6h1.6v4.8H7.2z"
@@ -221,7 +221,7 @@ export component AppWindow inherits Window {
                         background: Palette.accent-background;
                         NavIcon {
                             name: "phone";
-                            color: Palette.accent-foreground;
+                            icon-color: Palette.accent-foreground;
                         }
                     }
                     Text {
@@ -267,8 +267,8 @@ export component AppWindow inherits Window {
                             cross-axis-alignment: center;
                             NavIcon {
                                 name: item.icon;
-                                color: root.current-page == item.index ? Palette.accent-background : Palette.foreground;
-                                animate color { duration: 150ms; easing: cubic-bezier(0, 0, 0, 1); }
+                                icon-color: root.current-page == item.index ? Palette.accent-background : Palette.foreground;
+                                animate icon-color { duration: 150ms; easing: cubic-bezier(0, 0, 0, 1); }
                             }
                             Text {
                                 text: item.title;
@@ -325,7 +325,7 @@ export component AppWindow inherits Window {
                         clicked => { root.sidebar-collapsed = !root.sidebar-collapsed; }
                         NavIcon {
                             name: "menu";
-                            color: Palette.control-foreground;
+                            icon-color: Palette.control-foreground;
                         }
                     }
 
