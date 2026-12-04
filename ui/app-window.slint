@@ -216,10 +216,11 @@ export component AppWindow inherits Window {
                 background: root.divider-color;
             }
 
-            // 固定 48 内容列：折叠时图标仍落在同一位置，不会挤出视野
+            // 内容列宽度跟随窗格：折叠 48 只剩图标，展开 250 露出完整块与文字
             VerticalLayout {
-                x: 4px;
-                width: 48px;
+                width: root.pane-width;
+                padding-left: 4px;
+                padding-right: 4px;
                 padding-top: 8px;
                 padding-bottom: 8px;
                 spacing: 4px;
@@ -262,6 +263,7 @@ export component AppWindow inherits Window {
                     vertical-stretch: 1;
                     for item in root.nav-model : Rectangle {
                         height: 40px;
+                        clip: true;
                         border-radius: 8px;
                         background: root.current-page == item.index
                             ? Palette.control-background.brighter(0.10)   // SubtleFill：选中淡底
